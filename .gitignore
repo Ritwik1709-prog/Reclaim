@@ -1,0 +1,33 @@
+# Dependencies
+node_modules/
+*/node_modules/
+
+# Build outputs
+dist/
+*/dist/
+build/
+
+# Environment files
+.env
+.env.local
+.env.*.local
+*/.env
+
+# Uploads & logs
+server/uploads/
+!server/uploads/.gitkeep
+*.log
+npm-debug.log*
+
+# Test artifacts & local media masters
+coverage/
+playwright-report/
+test-results/
+.mongo-data/
+cinematic-masters/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
