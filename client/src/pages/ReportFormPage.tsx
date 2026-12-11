@@ -66,6 +66,7 @@ export default function ReportFormPage({ mode }: { mode: 'lost' | 'found' | 'edi
 
   const [publicImage, setPublicImage] = useState<UploadedImageMeta | undefined>();
   const [privateImage, setPrivateImage] = useState<UploadedImageMeta | undefined>();
+  const [photoError, setPhotoError] = useState<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
 
   const existingQuery = useQuery({
@@ -128,6 +129,15 @@ export default function ReportFormPage({ mode }: { mode: 'lost' | 'found' | 'edi
 
   async function onSubmit(values: ReportFormValues) {
     setServerError(null);
+    setPhotoError(null);
+
+    if (reportType === 'found' && mode === 'found' && !publicImage) {
+      const msg = 'Found item reports must include a photograph of the item.';
+      setPhotoError(msg);
+      setServerError(msg);
+      return;
+    }
+
     if (reportType === 'found' && mode === 'found' && values.verificationPrompts.length === 0) {
       setServerError('Found item reports must include at least one confidential verification question.');
       return;
@@ -139,18 +149,18 @@ export default function ReportFormPage({ mode }: { mode: 'lost' | 'found' | 'edi
         incidentDate: new Date(values.incidentDate).toISOString(),
         publicImage: publicImage
           ? {
-              fileId: publicImage.fileId,
-              url: publicImage.url,
-              mimeType: publicImage.mimeType,
-              sizeBytes: publicImage.sizeBytes
-            }
+            fileId: publicImage.fileId,
+            url: publicImage.url,
+            mimeType: publicImage.mimeType,
+            sizeBytes: publicImage.sizeBytes
+          }
           : undefined,
         privateImage: privateImage
           ? {
-              fileId: privateImage.fileId,
-              mimeType: privateImage.mimeType,
-              sizeBytes: privateImage.sizeBytes
-            }
+            fileId: privateImage.fileId,
+            mimeType: privateImage.mimeType,
+            sizeBytes: privateImage.sizeBytes
+          }
           : undefined,
         verificationPrompts:
           values.verificationPrompts.length > 0 ? values.verificationPrompts : undefined
@@ -305,16 +315,26 @@ export default function ReportFormPage({ mode }: { mode: 'lost' | 'found' | 'edi
             </div>
 
             <ImageUploader
-              label="Public Item Photograph (Optional)"
+              label={
+                reportType === 'found'
+                  ? 'Item Photograph (Required — Click a photo of the found item)'
+                  : 'Public Item Photograph (Optional)'
+              }
               visibility="public"
+              enableCamera={true}
+              required={reportType === 'found' && mode === 'found'}
+              externalError={photoError}
               value={publicImage}
-              onChange={setPublicImage}
+              onChange={(meta) => {
+                if (meta) setPhotoError(null);
+                setPublicImage(meta);
+              }}
               hint="Avoid uploading photos showing government IDs, bank cards, or visible serial stickers."
             />
           </Card>
 
-          <Card className="space-y-5 border-emerald-500/35 bg-emerald-950/25">
-            <div className="flex items-center gap-2 text-emerald-300">
+          <Card className="space-y-5 border-emerald-300 bg-emerald-50/40">
+            <div className="flex items-center gap-2 text-emerald-800">
               <Lock className="h-4 w-4" aria-hidden="true" />
               <h2 className="text-base font-semibold">Confidential Ownership Evidence</h2>
             </div>

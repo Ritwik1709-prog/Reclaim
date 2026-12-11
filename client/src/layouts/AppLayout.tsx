@@ -18,10 +18,9 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const { user } = useAuth();
 
   const sideLinkClass = ({ isActive }: { isActive: boolean }) =>
-    `flex items-center gap-2.5 rounded-lg border px-3 py-2 text-sm font-medium transition-colors focus-ring ${
-      isActive
-        ? 'border-cinema-gold/30 bg-brand-50 text-brand-700'
-        : 'border-transparent text-ink-muted hover:bg-surface-muted hover:text-ink'
+    `flex items-center gap-2.5 rounded-lg border px-3 py-2 text-sm font-medium transition-colors focus-ring ${isActive
+      ? 'border-brand-600/25 bg-brand-50 text-brand-700'
+      : 'border-transparent text-ink-muted hover:bg-surface-muted hover:text-ink'
     }`;
 
   return (

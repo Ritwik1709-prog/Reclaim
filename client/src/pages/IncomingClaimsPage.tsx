@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, CheckCircle2, Inbox, ShieldAlert, XCircle } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { PrivateEvidencePreview } from '../components/PrivateEvidencePreview';
 import { Alert } from '../components/ui/Alert';
 import { Badge, statusBadgeTone } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
@@ -168,13 +169,35 @@ export default function IncomingClaimsPage() {
                       <p className="text-xs font-semibold uppercase tracking-wider text-ink-subtle">
                         Challenge Question Results
                       </p>
-                      <ul className="mt-2 space-y-1 text-xs">
+                      <ul className="mt-2 space-y-2 text-xs">
                         {claim.promptEvaluationSummary.map((p) => (
-                          <li key={p.promptId} className="flex items-center justify-between gap-4">
-                            <span className="text-ink">{p.question}</span>
-                            <Badge tone={p.matched ? 'success' : 'danger'}>
-                              {p.matched ? 'Matched' : 'Mismatch'}
-                            </Badge>
+                          <li key={p.promptId} className="space-y-1 border-b border-border/50 pb-2 last:border-b-0 last:pb-0">
+                            <div className="flex items-center justify-between gap-4">
+                              <span className="font-medium text-ink">{p.question}</span>
+                              <Badge
+                                tone={
+                                  !p.matched
+                                    ? 'danger'
+                                    : p.matchType === 'fuzzy'
+                                      ? 'warning'
+                                      : 'success'
+                                }
+                              >
+                                {p.matched
+                                  ? p.matchType === 'semantic'
+                                    ? 'Semantic Match'
+                                    : p.matchType === 'fuzzy'
+                                      ? 'Fuzzy Match'
+                                      : 'Matched'
+                                  : 'Mismatch'}
+                              </Badge>
+                            </div>
+                            {p.submittedAnswer && (
+                              <p className="text-ink-muted">
+                                Claimant answered:{' '}
+                                <span className="font-medium text-ink">“{p.submittedAnswer}”</span>
+                              </p>
+                            )}
                           </li>
                         ))}
                       </ul>
@@ -188,6 +211,16 @@ export default function IncomingClaimsPage() {
                       </p>
                       <p className="mt-1 text-sm text-ink">{claim.supportingEvidence}</p>
                     </div>
+                  )}
+
+                  {claim.privateAttachment && (
+                    <PrivateEvidencePreview
+                      fileId={claim.privateAttachment.fileId}
+                      mimeType={claim.privateAttachment.mimeType}
+                      sizeBytes={claim.privateAttachment.sizeBytes}
+                      label="Claimant Private Attachment"
+                      modalTitle="Claimant Supporting Evidence Image"
+                    />
                   )}
                 </Card>
               );

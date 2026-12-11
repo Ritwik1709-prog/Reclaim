@@ -12,19 +12,45 @@ import { Select } from '../components/ui/Select';
 import { PublicLayout } from '../layouts/PublicLayout';
 import { authService } from '../services/authService';
 
-const registerSchema = z.object({
-  fullName: z.string().trim().min(2, 'Full name is required'),
-  email: z.string().trim().email('Valid email address is required'),
-  password: z
-    .string()
-    .min(8, 'Password must be at least 8 characters')
-    .regex(/[A-Z]/, 'Include at least one uppercase letter')
-    .regex(/[a-z]/, 'Include at least one lowercase letter')
-    .regex(/[0-9]/, 'Include at least one number'),
-  affiliation: z.enum(['student', 'faculty', 'staff', 'security']),
-  campusIdNumber: z.string().trim().optional(),
-  department: z.string().trim().optional()
-});
+const registerSchema = z
+  .object({
+    fullName: z.string().trim().min(2, 'Full name is required'),
+    email: z
+      .string()
+      .trim()
+      .email('Valid email address is required')
+      .refine(
+        (val) => val.toLowerCase().endsWith('@atria.edu'),
+        'Email must be an official college email ending with @atria.edu'
+      ),
+    password: z
+      .string()
+      .min(8, 'Password must be at least 8 characters')
+      .regex(/[A-Z]/, 'Include at least one uppercase letter')
+      .regex(/[a-z]/, 'Include at least one lowercase letter')
+      .regex(/[0-9]/, 'Include at least one number'),
+    confirmPassword: z.string().min(1, 'Please confirm your password'),
+    affiliation: z.enum(['student', 'faculty', 'staff', 'security']),
+    campusIdNumber: z.string().trim().optional(),
+    department: z.string().trim().optional(),
+    phoneNumber: z
+      .string()
+      .trim()
+      .min(1, 'Phone / WhatsApp number is required')
+      .max(24, 'Phone number must be at most 24 characters')
+      .regex(
+        /^\+?[\d\s().-]{10,24}$/,
+        'Enter a valid 10-digit or international phone number (e.g. +919876543210)'
+      )
+      .refine((val) => {
+        const digits = val.replace(/\D/g, '');
+        return digits.length >= 10 && digits.length <= 15;
+      }, 'Phone number must contain between 10 and 15 digits')
+  })
+  .refine((data) => data.password === data.confirmPassword, {
+    message: 'Passwords do not match',
+    path: ['confirmPassword']
+  });
 
 type RegisterValues = z.infer<typeof registerSchema>;
 
@@ -45,7 +71,9 @@ export default function RegisterPage() {
   async function onSubmit(values: RegisterValues) {
     setServerError(null);
     try {
-      const res = await authService.register(values);
+      const { confirmPassword: _confirmPassword, ...payload } = values;
+      void _confirmPassword;
+      const res = await authService.register(payload);
       setUserInCache(res.user);
       navigate('/dashboard', { replace: true });
     } catch (err) {
@@ -56,11 +84,11 @@ export default function RegisterPage() {
   return (
     <PublicLayout>
       <div className="mx-auto max-w-lg px-4 py-12 sm:px-6">
-        <Card className="border-cinema-gold/30 p-7">
+        <Card className="p-7">
           <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-brand-700">
             Campus Membership
           </p>
-          <h1 className="mt-2 font-serif text-3xl font-medium text-ink">
+          <h1 className="mt-2 font-display text-3xl font-bold text-ink">
             Create your RECLAIM account
           </h1>
           <p className="mt-1 text-sm text-ink-muted">
@@ -82,10 +110,11 @@ export default function RegisterPage() {
               {...register('fullName')}
             />
             <Input
-              label="Campus Email"
+              label="Student Official College Email"
               type="email"
               required
               autoComplete="email"
+              placeholder="name@atria.edu"
               error={errors.email?.message}
               {...register('email')}
             />
@@ -116,13 +145,31 @@ export default function RegisterPage() {
               {...register('department')}
             />
             <Input
-              label="Password"
+              label="Phone / WhatsApp Number"
+              type="tel"
+              required
+              autoComplete="tel"
+              placeholder="+919876543210"
+              hint="Kept private; shared only with your verified recovery counterpart after claim approval."
+              error={errors.phoneNumber?.message}
+              {...register('phoneNumber')}
+            />
+            <Input
+              label="New Password"
               type="password"
               required
               autoComplete="new-password"
               hint="Minimum 8 characters with uppercase, lowercase, and a number."
               error={errors.password?.message}
               {...register('password')}
+            />
+            <Input
+              label="Confirm Password"
+              type="password"
+              required
+              autoComplete="new-password"
+              error={errors.confirmPassword?.message}
+              {...register('confirmPassword')}
             />
             <Button type="submit" variant="primary" className="w-full" isLoading={isSubmitting}>
               Create Account

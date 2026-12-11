@@ -138,11 +138,11 @@ export async function createReport(
     categoryAttributes: input.categoryAttributes ?? {},
     publicImage: input.publicImage
       ? {
-          fileId: input.publicImage.fileId,
-          url: input.publicImage.url ?? `/uploads/public/${input.publicImage.fileId}`,
-          mimeType: input.publicImage.mimeType,
-          sizeBytes: input.publicImage.sizeBytes
-        }
+        fileId: input.publicImage.fileId,
+        url: input.publicImage.url ?? `/uploads/public/${input.publicImage.fileId}`,
+        mimeType: input.publicImage.mimeType,
+        sizeBytes: input.publicImage.sizeBytes
+      }
       : undefined,
     status: 'active'
   });
@@ -159,7 +159,8 @@ export async function createReport(
       return {
         promptId,
         question: p.question,
-        answerHash: hmacVerificationAnswer(reportIdStr, promptId, p.answer)
+        answerHash: hmacVerificationAnswer(reportIdStr, promptId, p.answer),
+        answerEncrypted: encryptEvidence(p.answer)
       };
     });
 
@@ -378,13 +379,14 @@ export async function updateReport(
     const existingEvidence = await PrivateEvidenceModel.findOne({ reportId: report._id });
     const nextPrompts = updates.verificationPrompts
       ? updates.verificationPrompts.map((p) => {
-          const promptId = crypto.randomUUID();
-          return {
-            promptId,
-            question: p.question,
-            answerHash: hmacVerificationAnswer(report._id.toString(), promptId, p.answer)
-          };
-        })
+        const promptId = crypto.randomUUID();
+        return {
+          promptId,
+          question: p.question,
+          answerHash: hmacVerificationAnswer(report._id.toString(), promptId, p.answer),
+          answerEncrypted: encryptEvidence(p.answer)
+        };
+      })
       : existingEvidence?.verificationPrompts ?? [];
 
     const nextNotesEncrypted =

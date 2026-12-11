@@ -8,7 +8,6 @@ import { Skeleton } from './components/ui/Card';
 import { NotFoundPage, UnauthorizedPage } from './pages/SystemPages';
 
 const LandingPage = lazy(() => import('./pages/LandingPage'));
-const AnatomyOfRecoveryPage = lazy(() => import('./pages/AnatomyOfRecoveryPage'));
 const ExplorePage = lazy(() => import('./pages/ExplorePage'));
 const ReportDetailPage = lazy(() => import('./pages/ReportDetailPage'));
 const LoginPage = lazy(() => import('./pages/LoginPage'));
@@ -61,7 +60,6 @@ export default function App() {
               <Routes>
                 {/* Public Routes */}
                 <Route path="/" element={<LandingPage />} />
-                <Route path="/about" element={<AnatomyOfRecoveryPage />} />
                 <Route path="/explore" element={<ExplorePage />} />
                 <Route path="/reports/:id" element={<ReportDetailPage />} />
                 <Route path="/login" element={<LoginPage />} />

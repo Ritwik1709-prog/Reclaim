@@ -96,7 +96,7 @@ export default function MyReportsPage() {
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="text-rose-300 hover:bg-rose-950/60"
+                      className="text-rose-700 hover:bg-rose-50"
                       isLoading={archiveMutation.isPending}
                       onClick={() => archiveMutation.mutate(report.id)}
                     >

@@ -8,9 +8,9 @@ import { Badge, statusBadgeTone } from './ui/Badge';
 export function ReportCard({ report }: { report: Report }) {
   const imgUrl = resolvePublicAssetUrl(report.publicImage?.url);
   return (
-    <article className="card-surface flex flex-col justify-between overflow-hidden transition-all hover:border-cinema-gold/45 hover:shadow-[0_12px_36px_rgba(0,0,0,0.65)]">
+    <article className="card-surface flex flex-col justify-between overflow-hidden transition-all hover:border-brand-600/45 hover:shadow-[0_10px_28px_rgba(4,180,136,0.08)]">
       <div>
-        <div className="relative h-44 w-full border-b border-border bg-cinema-bg">
+        <div className="relative h-44 w-full border-b border-border bg-surface-muted">
           {imgUrl ? (
             <img
               src={imgUrl}
@@ -19,8 +19,8 @@ export function ReportCard({ report }: { report: Report }) {
               loading="lazy"
             />
           ) : (
-            <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-[radial-gradient(ellipse_at_top,rgba(182,154,105,0.12),transparent_70%)] text-ink-subtle">
-              <Tag className="h-6 w-6 text-brand-700/75" aria-hidden="true" />
+            <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-[radial-gradient(ellipse_at_top,rgba(4,180,136,0.10),transparent_70%)] text-ink-subtle">
+              <Tag className="h-6 w-6 text-brand-600" aria-hidden="true" />
               <span className="text-[11px] font-medium uppercase tracking-[0.18em] text-ink-muted">
                 {formatCategoryLabel(report.category)}
               </span>
@@ -37,7 +37,7 @@ export function ReportCard({ report }: { report: Report }) {
             <span>{formatCategoryLabel(report.category)}</span>
             <span className="text-ink-muted">{report.primaryColor}</span>
           </div>
-          <h3 className="mt-1.5 line-clamp-1 font-serif text-xl font-medium text-ink">
+          <h3 className="mt-1.5 line-clamp-1 font-display text-lg font-semibold text-ink">
             <Link to={`/reports/${report.id}`} className="rounded hover:text-brand-700 focus-ring">
               {report.title}
             </Link>

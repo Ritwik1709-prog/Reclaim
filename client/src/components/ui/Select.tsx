@@ -31,8 +31,8 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
         id={selectId}
         aria-invalid={Boolean(error)}
         aria-describedby={error ? errorId : undefined}
-        className={`w-full rounded-lg border bg-surface-muted/90 px-3.5 py-2.5 text-sm text-ink focus-ring ${
-          error ? 'border-rose-400' : 'border-border hover:border-cinema-gold/50'
+        className={`w-full rounded-lg border bg-white px-3.5 py-2.5 text-sm text-ink focus-ring ${
+          error ? 'border-rose-500' : 'border-border hover:border-brand-600/60'
         } ${className}`}
         {...rest}
       >
@@ -45,7 +45,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
       </select>
       {hint && !error && <p className="text-xs text-ink-subtle">{hint}</p>}
       {error && (
-        <p id={errorId} role="alert" className="text-xs font-medium text-rose-300">
+        <p id={errorId} role="alert" className="text-xs font-medium text-rose-600">
           {error}
         </p>
       )}

@@ -3,6 +3,7 @@ import { Calendar, Flag, Lock, MapPin, ShieldCheck, Tag } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../app/AuthContext';
+import { PrivateEvidencePreview } from '../components/PrivateEvidencePreview';
 import { Alert } from '../components/ui/Alert';
 import { Badge, statusBadgeTone } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
@@ -168,8 +169,8 @@ export default function ReportDetailPage() {
             </Card>
 
             {privateEvidence && (
-              <Card className="border-emerald-500/35 bg-emerald-950/30">
-                <div className="flex items-center gap-2 text-emerald-300">
+              <Card className="border-emerald-300 bg-emerald-50/60">
+                <div className="flex items-center gap-2 text-emerald-800">
                   <Lock className="h-4 w-4" aria-hidden="true" />
                   <h2 className="text-sm font-semibold">
                     Owner &amp; Admin Private Verification Details
@@ -188,6 +189,17 @@ export default function ReportDetailPage() {
                         <li key={p.promptId}>{p.question}</li>
                       ))}
                     </ul>
+                  </div>
+                )}
+                {privateEvidence.privateImage && (
+                  <div className="mt-4">
+                    <PrivateEvidencePreview
+                      fileId={privateEvidence.privateImage.fileId}
+                      mimeType={privateEvidence.privateImage.mimeType}
+                      sizeBytes={privateEvidence.privateImage.sizeBytes}
+                      label="Finder Private Verification Photo"
+                      modalTitle="Owner & Admin Private Verification Photo"
+                    />
                   </div>
                 )}
               </Card>
@@ -223,7 +235,7 @@ export default function ReportDetailPage() {
                     {report.status !== 'reserved' && report.status !== 'archived' && (
                       <Button
                         variant="outline"
-                        className="w-full border-rose-500/40 text-rose-300 hover:bg-rose-950/60"
+                        className="w-full border-rose-300 text-rose-700 hover:bg-rose-50"
                         isLoading={archiveMutation.isPending}
                         onClick={() => archiveMutation.mutate()}
                       >

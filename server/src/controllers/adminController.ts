@@ -1,4 +1,5 @@
 import {
+  adminRevokeUserSessions,
   getAdminOverview,
   listAuditLogs,
   listDisputedAndFlaggedClaims,
@@ -6,6 +7,8 @@ import {
   listUsersForAdmin,
   moderateReport,
   resolveDisputedClaim,
+  runAdminIntegrityAudit,
+  runAdminOrphanCleanup,
   setUserStatus
 } from '../services/adminService.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
@@ -83,6 +86,37 @@ export const updateUserStatus = asyncHandler(async (req, res) => {
     req.body,
     req.requestId
   );
+  res.status(200).json({
+    success: true,
+    data: result,
+    requestId: req.requestId
+  });
+});
+
+export const revokeSessions = asyncHandler(async (req, res) => {
+  const result = await adminRevokeUserSessions(
+    String(req.params.id),
+    req.authUser!.id,
+    req.requestId
+  );
+  res.status(200).json({
+    success: true,
+    data: result,
+    requestId: req.requestId
+  });
+});
+
+export const integrityAudit = asyncHandler(async (req, res) => {
+  const report = await runAdminIntegrityAudit();
+  res.status(200).json({
+    success: true,
+    data: report,
+    requestId: req.requestId
+  });
+});
+
+export const cleanupOrphanUploads = asyncHandler(async (req, res) => {
+  const result = await runAdminOrphanCleanup(req.authUser!.id, req.requestId);
   res.status(200).json({
     success: true,
     data: result,

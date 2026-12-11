@@ -1,20 +1,25 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 
+const VALID_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+  'base64'
+);
+
 const RUN_ID = Date.now();
 const USER_A = {
   fullName: 'Alice LostOwner',
-  email: `alice.${RUN_ID}@campus.edu`,
+  email: `alice.${RUN_ID}@atria.edu`,
   password: 'Password123'
 };
 const USER_B = {
   fullName: 'Bob Finder',
-  email: `bob.${RUN_ID}@campus.edu`,
+  email: `bob.${RUN_ID}@atria.edu`,
   password: 'Password123'
 };
 const USER_C = {
   fullName: 'Charlie Intruder',
-  email: `charlie.${RUN_ID}@campus.edu`,
+  email: `charlie.${RUN_ID}@atria.edu`,
   password: 'Password123'
 };
 
@@ -33,7 +38,7 @@ test.describe('RECLAIM End-to-End Recovery & Security Workflow', () => {
     // 1. Accessibility & Responsive check on Landing and Explore pages
     await pageA.goto('/');
     await expect(
-      pageA.getByRole('heading', { name: /everything lost deserves a way back/i })
+      pageA.getByRole('heading', { name: /reclaim what.s yours/i })
     ).toBeVisible();
 
     const axeResults = await new AxeBuilder({ page: pageA }).analyze();
@@ -51,24 +56,30 @@ test.describe('RECLAIM End-to-End Recovery & Security Workflow', () => {
     // 2. Register User A (Lost Owner)
     await pageA.goto('/register');
     await pageA.getByLabel(/full name/i).fill(USER_A.fullName);
-    await pageA.getByLabel(/campus email/i).fill(USER_A.email);
-    await pageA.getByLabel(/password/i).fill(USER_A.password);
+    await pageA.getByLabel(/student official college email/i).fill(USER_A.email);
+    await pageA.getByLabel(/phone \/ whatsapp number/i).fill('+919876543210');
+    await pageA.getByLabel(/^new password/i).fill(USER_A.password);
+    await pageA.getByLabel(/^confirm password/i).fill(USER_A.password);
     await pageA.getByRole('button', { name: /create account/i }).click();
     await expect(pageA).toHaveURL(/\/dashboard/);
 
     // 3. Register User B (Finder)
     await pageB.goto('/register');
     await pageB.getByLabel(/full name/i).fill(USER_B.fullName);
-    await pageB.getByLabel(/campus email/i).fill(USER_B.email);
-    await pageB.getByLabel(/password/i).fill(USER_B.password);
+    await pageB.getByLabel(/student official college email/i).fill(USER_B.email);
+    await pageB.getByLabel(/phone \/ whatsapp number/i).fill('+919876543211');
+    await pageB.getByLabel(/^new password/i).fill(USER_B.password);
+    await pageB.getByLabel(/^confirm password/i).fill(USER_B.password);
     await pageB.getByRole('button', { name: /create account/i }).click();
     await expect(pageB).toHaveURL(/\/dashboard/);
 
     // 4. Register User C (Unrelated Intruder)
     await pageC.goto('/register');
     await pageC.getByLabel(/full name/i).fill(USER_C.fullName);
-    await pageC.getByLabel(/campus email/i).fill(USER_C.email);
-    await pageC.getByLabel(/password/i).fill(USER_C.password);
+    await pageC.getByLabel(/student official college email/i).fill(USER_C.email);
+    await pageC.getByLabel(/phone \/ whatsapp number/i).fill('+919876543212');
+    await pageC.getByLabel(/^new password/i).fill(USER_C.password);
+    await pageC.getByLabel(/^confirm password/i).fill(USER_C.password);
     await pageC.getByRole('button', { name: /create account/i }).click();
     await expect(pageC).toHaveURL(/\/dashboard/);
 
@@ -92,7 +103,7 @@ test.describe('RECLAIM End-to-End Recovery & Security Workflow', () => {
     await pageA.getByRole('button', { name: /save changes/i }).click();
     await expect(pageA).toHaveURL(lostUrl);
 
-    // 6. User B submits a Found Sony Headphones report with confidential verification question
+    // 6. User B submits a Found Sony Headphones report with required item photo & verification question
     await pageB.goto('/reports/found/new');
     await pageB.getByLabel(/item title/i).fill('Black Sony Noise Cancelling Headphones in Case');
     await pageB
@@ -103,6 +114,12 @@ test.describe('RECLAIM End-to-End Recovery & Security Workflow', () => {
     await pageB.getByLabel(/model/i).fill('WH-1000XM5');
     await pageB.getByLabel(/specific spot/i).fill('Level 2 study tables');
     await pageB.getByLabel(/current custody location/i).fill('Main Library Circulation Desk');
+    await pageB.locator('input[type="file"]').first().setInputFiles({
+      name: 'found-headphones.png',
+      mimeType: 'image/png',
+      buffer: VALID_PNG
+    });
+    await expect(pageB.getByRole('button', { name: /remove/i }).first()).toBeVisible();
     await pageB
       .getByLabel(/confidential identifying notes/i)
       .fill('Silver spacecraft sticker inside mesh pocket.');
@@ -148,7 +165,7 @@ test.describe('RECLAIM End-to-End Recovery & Security Workflow', () => {
     await pageB.getByRole('button', { name: /confirm rejected/i }).click();
     await expect(pageB.getByText(/rejected/i).first()).toBeVisible();
 
-    // 11. User A submits correct ownership evidence
+    // 11. User A submits correct ownership evidence -> all prompts verify & claim auto-approves
     await pageA.goto(`/claims/new/${foundReportId}`);
     await pageA.getByLabel(/question 1/i).fill('Spacecraft');
     await pageA
@@ -156,23 +173,25 @@ test.describe('RECLAIM End-to-End Recovery & Security Workflow', () => {
       .fill('Silver spacecraft sticker inside mesh pocket and green velcro tie.');
     await pageA.getByRole('button', { name: /submit claim for review/i }).click();
     await expect(pageA).toHaveURL(/\/claims$/);
+    await expect(pageA.getByText(/approved/i).first()).toBeVisible();
 
-    // 12. User B reviews User A's claim (1/1 matched) and approves it
+    // 12. User B verifies auto-approved incoming claim (1/1 matched)
     await pageB.goto('/claims/incoming');
     await expect(pageB.getByText(/1\/1 matched/i)).toBeVisible();
-    await pageB.getByRole('button', { name: /approve/i }).first().click();
-    await pageB.getByLabel(/review note/i).fill('Verified sticker detail matches.');
-    await pageB.getByRole('button', { name: /confirm approved/i }).click();
     await expect(pageB.getByText(/approved/i).first()).toBeVisible();
 
-    // 13. User A opens Recovery & Handover to get single-use confirmation code
+    // 13. User A opens Recovery & Handover to get single-use confirmation code & WhatsApp meetup box
     await pageA.goto('/recovery');
+    await expect(pageA.getByText(/coordinate meetup/i)).toBeVisible();
+    await expect(pageA.getByText('+919876543211')).toBeVisible();
+    await expect(pageA.getByRole('link', { name: /message on whatsapp/i })).toBeVisible();
     const codeLocator = pageA.getByTestId('recovery-confirmation-code');
     await expect(codeLocator).toBeVisible();
     const confirmationCode = (await codeLocator.textContent())!.trim();
 
-    // 14. User B enters confirmation code on their Recovery & Handover page
+    // 14. User B sees claimant contact & enters confirmation code on Recovery & Handover page
     await pageB.goto('/recovery');
+    await expect(pageB.getByText('+919876543210')).toBeVisible();
     await pageB.getByLabel(/enter claimant’s confirmation code/i).fill(confirmationCode);
     await pageB.getByRole('button', { name: /confirm handover/i }).click();
     await expect(pageB.getByText(/handover confirmed/i)).toBeVisible();

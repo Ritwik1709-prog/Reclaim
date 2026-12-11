@@ -9,6 +9,11 @@ import {
   normalizeVerificationAnswer,
   timingSafeHexEqual
 } from '../../src/utils/crypto.js';
+import {
+  composeApprovalContactPayloads,
+  normalizePhoneDigits
+} from '../../src/services/contactNotificationService.js';
+import { evaluateVerificationAnswer } from '../../src/utils/answerMatcher.js';
 import { ConflictError } from '../../src/utils/errors.js';
 
 describe('Confidential Ownership Verification Crypto', () => {
@@ -81,5 +86,115 @@ describe('Image Magic-Byte Signature Validation', () => {
     expect(detectImageSignature(jpgHeader)).toBe('image/jpeg');
     expect(detectImageSignature(webpHeader)).toBe('image/webp');
     expect(detectImageSignature(svgPayload)).toBeNull();
+  });
+});
+
+describe('Smart Semantic, Synonym & Typo-Tolerant Answer Matcher', () => {
+  it('matches absence phrases and synonyms against "none"', () => {
+    for (const candidate of [
+      'Nothing was there',
+      'No sticker',
+      'N/A',
+      'BLANK',
+      'there are no stickers'
+    ]) {
+      const res = evaluateVerificationAnswer('none', candidate);
+      expect(res.matched, `expected "none" to match "${candidate}"`).toBe(true);
+      expect(res.matchType).toBe('semantic');
+      expect(res.confidence).toBeGreaterThanOrEqual(0.9);
+    }
+  });
+
+  it('matches exact, typo-tolerant, and contextual answers for Orion and Spacecraft', () => {
+    expect(evaluateVerificationAnswer('Orion', 'orion')).toEqual({
+      matched: true,
+      matchType: 'exact',
+      confidence: 1
+    });
+
+    const typoOrion = evaluateVerificationAnswer('Orion', 'oroin');
+    expect(typoOrion.matched).toBe(true);
+    expect(typoOrion.matchType).toBe('fuzzy');
+
+    const contextualOrion = evaluateVerificationAnswer('Orion', 'there is an orion sticker');
+    expect(contextualOrion.matched).toBe(true);
+    expect(contextualOrion.matchType).toBe('semantic');
+
+    const contextualSpacecraft = evaluateVerificationAnswer(
+      'spacecraft',
+      'a blue spacecraft sticker'
+    );
+    expect(contextualSpacecraft.matched).toBe(true);
+    expect(contextualSpacecraft.matchType).toBe('semantic');
+
+    const typoSpacecraft = evaluateVerificationAnswer('spacecraft', 'spcecraft');
+    expect(typoSpacecraft.matched).toBe(true);
+    expect(typoSpacecraft.matchType).toBe('fuzzy');
+  });
+
+  it('handles colour and number word aliases while enforcing strictness on numeric PINs', () => {
+    expect(evaluateVerificationAnswer('navy', 'dark blue').matched).toBe(true);
+    expect(evaluateVerificationAnswer('two', '2').matched).toBe(true);
+    expect(evaluateVerificationAnswer('grey', 'gray').matched).toBe(true);
+
+    // Numeric codes/PINs must NEVER fuzzy-match
+    expect(evaluateVerificationAnswer('1234', '1235')).toEqual({
+      matched: false,
+      matchType: 'none',
+      confidence: 0
+    });
+
+    // Very short tokens (<= 3 chars) must not fuzzy-match
+    expect(evaluateVerificationAnswer('cat', 'car').matched).toBe(false);
+  });
+
+  it('rejects genuinely conflicting or unrelated answers', () => {
+    expect(evaluateVerificationAnswer('blue star', 'red circle').matched).toBe(false);
+    expect(evaluateVerificationAnswer('blue star', 'nothing').matched).toBe(false);
+    expect(evaluateVerificationAnswer('none', 'blue star').matched).toBe(false);
+  });
+});
+
+describe('Dual Approval Contact Notification Payloads', () => {
+  it('builds tailored finder and claimant messages with WhatsApp deep links and code scoping', () => {
+    const payloads = composeApprovalContactPayloads({
+      foundReport: {
+        id: 'rep1',
+        title: 'Sony WH-1000XM5 Headphones',
+        description: 'Matte black over-ear headphones in dark grey zip case.',
+        custodyLocation: 'Main Library Security Desk'
+      },
+      finder: {
+        fullName: 'Bob Finder',
+        email: 'bob@campus.edu',
+        phoneNumber: '+91 98765 43211'
+      },
+      claimant: {
+        fullName: 'Alice Owner',
+        email: 'alice@campus.edu',
+        phoneNumber: '+91 98765 43210'
+      },
+      recovery: {
+        id: 'rec1',
+        collectionPoint: 'Main Library Security Desk',
+        codeExpiresAt: new Date(Date.now() + 3600_000),
+        confirmationCode: 'ABCD-2345'
+      }
+    });
+
+    expect(normalizePhoneDigits('+91 98765 43211')).toBe('919876543211');
+    expect(payloads.finderToClaimantLink).toMatch(/^https:\/\/wa\.me\/919876543210\?text=/);
+    expect(payloads.claimantToFinderLink).toMatch(/^https:\/\/wa\.me\/919876543211\?text=/);
+
+    // Finder message contains claimant's number & reminder, but NOT the claimant's secret confirmation code
+    expect(payloads.finderText).toContain('Alice Owner');
+    expect(payloads.finderText).toContain('+91 98765 43210');
+    expect(payloads.finderText).not.toContain('ABCD-2345');
+
+    // Claimant message contains finder's number, location, and confirmation code
+    expect(payloads.claimantText).toContain('Bob Finder');
+    expect(payloads.claimantText).toContain('+91 98765 43211');
+    expect(payloads.claimantText).toContain('Main Library Security Desk');
+    expect(payloads.claimantText).toContain('ABCD-2345');
   });
 });

@@ -42,6 +42,13 @@ export const createReportSchema = z
           message: 'Found item reports must include at least one confidential verification question'
         });
       }
+      if (!data.publicImage) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['publicImage'],
+          message: 'Found item reports must include a public item photograph'
+        });
+      }
     }
     const maxFutureMs = 24 * 60 * 60 * 1000;
     if (data.incidentDate.getTime() > Date.now() + maxFutureMs) {

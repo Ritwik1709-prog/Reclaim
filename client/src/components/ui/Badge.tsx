@@ -4,11 +4,11 @@ type Tone = 'neutral' | 'brand' | 'success' | 'warning' | 'danger' | 'teal';
 
 const TONE_CLASSES: Record<Tone, string> = {
   neutral: 'bg-surface-muted text-ink-muted border-border',
-  brand: 'bg-brand-50 text-brand-700 border-brand-600/35',
-  success: 'bg-emerald-950/85 text-emerald-200 border-emerald-500/35',
-  warning: 'bg-amber-950/85 text-amber-200 border-amber-500/35',
-  danger: 'bg-rose-950/85 text-rose-200 border-rose-500/40',
-  teal: 'bg-teal-950/85 text-teal-200 border-teal-500/35'
+  brand: 'bg-brand-50 text-brand-700 border-brand-600/30',
+  success: 'bg-emerald-50 text-emerald-800 border-emerald-300',
+  warning: 'bg-amber-50 text-amber-900 border-amber-300',
+  danger: 'bg-rose-50 text-rose-800 border-rose-300',
+  teal: 'bg-teal-50 text-teal-800 border-teal-300'
 };
 
 export function Badge({

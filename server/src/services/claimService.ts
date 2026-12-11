@@ -3,6 +3,9 @@ import { ClaimModel, type IClaim } from '../models/Claim.js';
 import { PrivateEvidenceModel } from '../models/PrivateEvidence.js';
 import { RecoveryRecordModel } from '../models/RecoveryRecord.js';
 import { ReportModel } from '../models/Report.js';
+import { UserModel } from '../models/User.js';
+import { runInTransaction } from '../utils/transaction.js';
+import { contactNotificationService } from './contactNotificationService.js';
 import {
   decryptEvidence,
   encryptEvidence,
@@ -11,6 +14,10 @@ import {
   sha256Hex,
   timingSafeHexEqual
 } from '../utils/crypto.js';
+import {
+  evaluateVerificationAnswer,
+  type AnswerMatchType
+} from '../utils/answerMatcher.js';
 import {
   BadRequestError,
   ConflictError,
@@ -54,6 +61,9 @@ export interface ClaimDTO {
     promptId: string;
     question: string;
     matched: boolean;
+    matchType?: AnswerMatchType;
+    confidence?: number;
+    submittedAnswer?: string;
   }>;
   supportingEvidence?: string;
   privateAttachment?: {
@@ -126,7 +136,24 @@ function toClaimDTO(
   // Security rule: NEVER tell the claimant which individual confidential answer passed/failed
   if (viewerRole === 'finder' || viewerRole === 'admin') {
     base.automatedCheck = claim.automatedCheck as ClaimDTO['automatedCheck'];
-    base.promptEvaluationSummary = claim.promptResponses as ClaimDTO['promptEvaluationSummary'];
+    const rawResponses = (claim.promptResponses ?? []) as Array<{
+      promptId: string;
+      question: string;
+      matched: boolean;
+      matchType?: AnswerMatchType;
+      confidence?: number;
+      submittedAnswerEncrypted?: IClaim['supportingEvidenceEncrypted'];
+    }>;
+    base.promptEvaluationSummary = rawResponses.map((p) => ({
+      promptId: p.promptId,
+      question: p.question,
+      matched: p.matched,
+      matchType: p.matchType,
+      confidence: p.confidence,
+      submittedAnswer: p.submittedAnswerEncrypted
+        ? decryptEvidence(p.submittedAnswerEncrypted)
+        : undefined
+    }));
     if (claim.supportingEvidenceEncrypted) {
       base.supportingEvidence = decryptEvidence(
         claim.supportingEvidenceEncrypted as IClaim['supportingEvidenceEncrypted']
@@ -218,12 +245,28 @@ export async function submitClaim(
     const candidateHash = provided
       ? hmacVerificationAnswer(foundReport._id.toString(), prompt.promptId, provided)
       : '';
-    const matched = Boolean(candidateHash) && timingSafeHexEqual(candidateHash, prompt.answerHash);
+    const exactMatch = Boolean(candidateHash) && timingSafeHexEqual(candidateHash, prompt.answerHash);
+
+    let matched = exactMatch;
+    let matchType: AnswerMatchType = exactMatch ? 'exact' : 'none';
+    let confidence = exactMatch ? 1.0 : 0;
+
+    if (!exactMatch && provided && prompt.answerEncrypted) {
+      const expectedRaw = decryptEvidence(prompt.answerEncrypted);
+      const evalRes = evaluateVerificationAnswer(expectedRaw, provided);
+      matched = evalRes.matched;
+      matchType = evalRes.matchType;
+      confidence = evalRes.confidence;
+    }
+
     if (matched) matchedPrompts++;
     promptResponses.push({
       promptId: prompt.promptId,
       question: prompt.question,
-      matched
+      matched,
+      matchType,
+      confidence,
+      submittedAnswerEncrypted: provided ? encryptEvidence(provided) : undefined
     });
   }
 
@@ -241,6 +284,170 @@ export async function submitClaim(
   }
 
   const attemptNumber = previousClaims.length + 1;
+  const allPromptsVerified = totalPrompts > 0 && matchedPrompts === totalPrompts;
+
+  if (allPromptsVerified) {
+    const claimId = new mongoose.Types.ObjectId();
+    const rawCode = generateRecoveryCode();
+    const expiresAt = new Date(Date.now() + 72 * 60 * 60 * 1000);
+    const now = new Date();
+
+    const { claim, recovery, reservedReport } = await runInTransaction(async (session) => {
+      const reserved = await ReportModel.findOneAndUpdate(
+        {
+          _id: foundReport._id,
+          status: { $in: ['active', 'claim_pending'] }
+        },
+        {
+          $set: {
+            status: 'reserved',
+            activeClaimId: claimId
+          }
+        },
+        { new: true, session }
+      );
+
+      if (!reserved) {
+        throw new ConflictError(
+          'Another claim has already reserved or recovered this item',
+          'COMPETING_CLAIM_CONFLICT'
+        );
+      }
+
+      const collectionPoint = reserved.custodyLocation || 'Campus Security Desk';
+      const handoverInstructions =
+        'Ownership verified automatically. Coordinate pickup with your counterpart and verify the single-use confirmation code in person.';
+
+      try {
+        const claimDoc = new ClaimModel({
+          _id: claimId,
+          foundReportId: foundReport._id,
+          lostReportId: input.lostReportId ? new mongoose.Types.ObjectId(input.lostReportId) : undefined,
+          matchId: input.matchId ? new mongoose.Types.ObjectId(input.matchId) : undefined,
+          claimantId: new mongoose.Types.ObjectId(claimantId),
+          finderId: foundReport.reporterId,
+          status: 'approved',
+          reviewNote: 'Automatically approved: all confidential verification prompts matched.',
+          reviewedAt: now,
+          promptResponses,
+          automatedCheck: {
+            totalPrompts,
+            matchedPrompts,
+            verificationRatio,
+            inconsistencyFlags
+          },
+          supportingEvidenceEncrypted: encryptEvidence(input.supportingEvidence),
+          privateAttachment: input.privateAttachment,
+          attemptNumber
+        });
+        await claimDoc.save({ session });
+
+        const recoveryDoc = new RecoveryRecordModel({
+          claimId: claimDoc._id,
+          foundReportId: foundReport._id,
+          lostReportId: claimDoc.lostReportId,
+          claimantId: claimDoc.claimantId,
+          finderId: claimDoc.finderId,
+          status: 'pending',
+          handoverInstructions,
+          collectionPoint,
+          codeHash: sha256Hex(rawCode),
+          codeEncrypted: encryptEvidence(rawCode),
+          codeExpiresAt: expiresAt
+        });
+        await recoveryDoc.save({ session });
+
+        return { claim: claimDoc, recovery: recoveryDoc, reservedReport: reserved };
+      } catch (err) {
+        if (!session) {
+          await ReportModel.updateOne(
+            { _id: foundReport._id, activeClaimId: claimId },
+            { $set: { status: foundReport.status }, $unset: { activeClaimId: '' } }
+          ).catch(() => {});
+          await ClaimModel.deleteOne({ _id: claimId }).catch(() => {});
+        }
+        throw err;
+      }
+    });
+
+    await Promise.all([
+      createNotification({
+        userId: claim.claimantId,
+        type: 'claim_approved',
+        title: 'Ownership verified & claim auto-approved',
+        message: `All verification answers matched for "${reservedReport.title}". Open Recovery & Handover to get your confirmation code and coordinate pickup.`,
+        resourceType: 'recovery',
+        resourceId: recovery._id
+      }),
+      createNotification({
+        userId: claim.finderId,
+        type: 'recovery_ready',
+        title: 'Verified owner matched — handover ready',
+        message: `All verification answers matched for "${reservedReport.title}". Open Recovery & Handover to coordinate meetup and confirm the claimant's code.`,
+        resourceType: 'recovery',
+        resourceId: recovery._id
+      })
+    ]);
+
+    await recordAudit({
+      actorId: claimantId,
+      action: 'claim.auto_approve',
+      entityType: 'claim',
+      entityId: claim._id.toString(),
+      outcome: 'success',
+      metadata: {
+        foundReportId: foundReport._id.toString(),
+        recoveryId: recovery._id.toString(),
+        attemptNumber,
+        verificationRatio,
+        inconsistencyFlags
+      },
+      requestId
+    });
+
+    const participants = await UserModel.find({
+      _id: { $in: [foundReport.reporterId, new mongoose.Types.ObjectId(claimantId)] }
+    })
+      .select('fullName email phoneNumber')
+      .lean();
+    const finderDoc = participants.find(
+      (u) => u._id.toString() === foundReport.reporterId.toString()
+    );
+    const claimantDoc = participants.find((u) => u._id.toString() === claimantId);
+
+    if (finderDoc && claimantDoc) {
+      await contactNotificationService
+        .sendApprovalContactMessages({
+          foundReport: {
+            id: reservedReport._id.toString(),
+            title: reservedReport.title,
+            description: reservedReport.description,
+            custodyLocation: reservedReport.custodyLocation,
+            locationZone: reservedReport.locationZone
+          },
+          finder: {
+            fullName: finderDoc.fullName,
+            email: finderDoc.email,
+            phoneNumber: finderDoc.phoneNumber
+          },
+          claimant: {
+            fullName: claimantDoc.fullName,
+            email: claimantDoc.email,
+            phoneNumber: claimantDoc.phoneNumber
+          },
+          recovery: {
+            id: recovery._id.toString(),
+            collectionPoint: recovery.collectionPoint,
+            codeExpiresAt: recovery.codeExpiresAt,
+            confirmationCode: rawCode
+          }
+        })
+        .catch(() => {});
+    }
+
+    return toClaimDTO(claim, 'claimant');
+  }
+
   const claim = await ClaimModel.create({
     foundReportId: foundReport._id,
     lostReportId: input.lostReportId ? new mongoose.Types.ObjectId(input.lostReportId) : undefined,
@@ -417,53 +624,72 @@ export async function reviewClaim(
   assertClaimTransition(claim.status, input.decision);
 
   if (input.decision === 'approved') {
-    // Atomic conditional update prevents two competing claims from simultaneously reserving the item
-    const reservedReport = await ReportModel.findOneAndUpdate(
-      {
-        _id: claim.foundReportId,
-        status: { $in: ['active', 'claim_pending'] }
-      },
-      {
-        $set: {
-          status: 'reserved',
-          activeClaimId: claim._id
-        }
-      },
-      { new: true }
-    );
-
-    if (!reservedReport) {
-      throw new ConflictError(
-        'Another claim has already reserved or recovered this item',
-        'COMPETING_CLAIM_CONFLICT'
-      );
-    }
-
-    claim.status = 'approved';
-    claim.reviewerId = new mongoose.Types.ObjectId(reviewerId);
-    claim.reviewNote = input.reviewNote;
-    claim.reviewedAt = new Date();
-    await claim.save();
-
-    // Generate single-use recovery code & create RecoveryRecord
     const rawCode = generateRecoveryCode();
     const expiresAt = new Date(Date.now() + 72 * 60 * 60 * 1000);
     const instructions =
       input.handoverInstructions ||
       'Meet at the designated campus collection point and verify the recovery confirmation code in person.';
+    const reviewedAt = new Date();
+    const previousClaimStatus = claim.status;
 
-    const recovery = await RecoveryRecordModel.create({
-      claimId: claim._id,
-      foundReportId: claim.foundReportId,
-      lostReportId: claim.lostReportId,
-      claimantId: claim.claimantId,
-      finderId: claim.finderId,
-      status: 'pending',
-      handoverInstructions: instructions,
-      collectionPoint: input.collectionPoint || reservedReport.custodyLocation || 'Campus Security Desk',
-      codeHash: sha256Hex(rawCode),
-      codeEncrypted: encryptEvidence(rawCode),
-      codeExpiresAt: expiresAt
+    const { reservedReport, recovery } = await runInTransaction(async (session) => {
+      // Atomic conditional update prevents two competing claims from simultaneously reserving the item
+      const reserved = await ReportModel.findOneAndUpdate(
+        {
+          _id: claim.foundReportId,
+          status: { $in: ['active', 'claim_pending'] }
+        },
+        {
+          $set: {
+            status: 'reserved',
+            activeClaimId: claim._id
+          }
+        },
+        { new: true, session }
+      );
+
+      if (!reserved) {
+        throw new ConflictError(
+          'Another claim has already reserved or recovered this item',
+          'COMPETING_CLAIM_CONFLICT'
+        );
+      }
+
+      try {
+        claim.status = 'approved';
+        claim.reviewerId = new mongoose.Types.ObjectId(reviewerId);
+        claim.reviewNote = input.reviewNote;
+        claim.reviewedAt = reviewedAt;
+        await claim.save({ session });
+
+        const recoveryDoc = new RecoveryRecordModel({
+          claimId: claim._id,
+          foundReportId: claim.foundReportId,
+          lostReportId: claim.lostReportId,
+          claimantId: claim.claimantId,
+          finderId: claim.finderId,
+          status: 'pending',
+          handoverInstructions: instructions,
+          collectionPoint:
+            input.collectionPoint || reserved.custodyLocation || 'Campus Security Desk',
+          codeHash: sha256Hex(rawCode),
+          codeEncrypted: encryptEvidence(rawCode),
+          codeExpiresAt: expiresAt
+        });
+        await recoveryDoc.save({ session });
+
+        return { reservedReport: reserved, recovery: recoveryDoc };
+      } catch (err) {
+        if (!session) {
+          claim.status = previousClaimStatus;
+          await claim.save().catch(() => {});
+          await ReportModel.updateOne(
+            { _id: claim.foundReportId, activeClaimId: claim._id },
+            { $set: { status: 'claim_pending' }, $unset: { activeClaimId: '' } }
+          ).catch(() => {});
+        }
+        throw err;
+      }
     });
 
     await Promise.all([
@@ -495,6 +721,44 @@ export async function reviewClaim(
       metadata: { foundReportId: claim.foundReportId.toString(), recoveryId: recovery._id.toString() },
       requestId
     });
+
+    const participants = await UserModel.find({
+      _id: { $in: [claim.finderId, claim.claimantId] }
+    })
+      .select('fullName email phoneNumber')
+      .lean();
+    const finderDoc = participants.find((u) => u._id.toString() === claim.finderId.toString());
+    const claimantDoc = participants.find((u) => u._id.toString() === claim.claimantId.toString());
+
+    if (finderDoc && claimantDoc) {
+      await contactNotificationService
+        .sendApprovalContactMessages({
+          foundReport: {
+            id: reservedReport._id.toString(),
+            title: reservedReport.title,
+            description: reservedReport.description,
+            custodyLocation: reservedReport.custodyLocation,
+            locationZone: reservedReport.locationZone
+          },
+          finder: {
+            fullName: finderDoc.fullName,
+            email: finderDoc.email,
+            phoneNumber: finderDoc.phoneNumber
+          },
+          claimant: {
+            fullName: claimantDoc.fullName,
+            email: claimantDoc.email,
+            phoneNumber: claimantDoc.phoneNumber
+          },
+          recovery: {
+            id: recovery._id.toString(),
+            collectionPoint: recovery.collectionPoint,
+            codeExpiresAt: recovery.codeExpiresAt,
+            confirmationCode: rawCode
+          }
+        })
+        .catch(() => {});
+    }
 
     return {
       claim: toClaimDTO(claim, isAdmin ? 'admin' : 'finder'),

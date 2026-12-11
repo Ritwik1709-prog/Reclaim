@@ -156,7 +156,7 @@ export default function DashboardPage() {
           <Card>
               <div className="flex items-center justify-between text-ink-muted">
               <span className="text-xs font-medium uppercase tracking-wider">Pending Handovers</span>
-              <Shield className="h-4 w-4 text-emerald-300" aria-hidden="true" />
+              <Shield className="h-4 w-4 text-brand-600" aria-hidden="true" />
             </div>
             {isLoading ? (
               <Skeleton className="mt-3 h-8 w-16" />
@@ -228,7 +228,7 @@ export default function DashboardPage() {
                     className={`rounded-lg border p-3 ${
                       n.isRead
                         ? 'border-border bg-surface-muted/40'
-                        : 'border-cinema-gold/40 bg-brand-50'
+                        : 'border-brand-600/35 bg-brand-50'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">

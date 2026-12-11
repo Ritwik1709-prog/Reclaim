@@ -13,15 +13,15 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const VARIANT_CLASSES: Record<Variant, string> = {
   primary:
-    'bg-brand-600 text-[#0B0B0A] font-semibold hover:bg-brand-700 border-transparent shadow-sm',
+    'bg-brand-600 text-white font-semibold hover:bg-brand-700 border-transparent shadow-none',
   secondary:
-    'bg-accent-600 text-ink hover:bg-accent-700 border-emerald-500/25 shadow-sm',
+    'bg-[#353839] text-white font-semibold hover:bg-[#232526] border-transparent shadow-none',
   outline:
-    'bg-surface-elevated text-ink border-cinema-gold/35 hover:border-cinema-gold hover:bg-surface-muted',
+    'bg-white text-ink border-border hover:border-brand-600 hover:bg-brand-50/50',
   ghost:
     'bg-transparent text-ink-muted hover:bg-surface-muted hover:text-ink border-transparent',
   danger:
-    'bg-rose-950/90 text-rose-100 border-rose-500/45 hover:bg-rose-900 shadow-sm'
+    'bg-rose-600 text-white border-rose-600 hover:bg-rose-700 shadow-sm'
 };
 
 const SIZE_CLASSES: Record<Size, string> = {
@@ -40,11 +40,12 @@ export function Button({
   type = 'button',
   ...rest
 }: ButtonProps) {
+  const radiusClass = /\brounded-/.test(className) ? '' : 'rounded-lg';
   return (
     <button
       type={type}
       disabled={disabled || isLoading}
-      className={`inline-flex items-center justify-center rounded-lg border font-medium transition-colors focus-ring disabled:cursor-not-allowed disabled:opacity-50 ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${className}`}
+      className={`inline-flex items-center justify-center border font-medium transition-[background-color,box-shadow,transform] duration-200 active:scale-[0.98] focus-ring disabled:cursor-not-allowed disabled:opacity-50 ${radiusClass} ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${className}`}
       {...rest}
     >
       {isLoading && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}

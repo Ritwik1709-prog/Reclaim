@@ -113,7 +113,7 @@ export default function ClaimSubmitPage() {
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-6">
           {prompts.length > 0 && (
             <Card className="space-y-4">
-              <div className="flex items-center gap-2 text-emerald-300">
+              <div className="flex items-center gap-2 text-brand-700">
                 <Lock className="h-4 w-4" aria-hidden="true" />
                 <h2 className="text-base font-semibold">Confidential Verification Questions</h2>
               </div>

@@ -1,6 +1,7 @@
 import { ClaimModel } from '../models/Claim.js';
 import { PrivateEvidenceModel } from '../models/PrivateEvidence.js';
-import { storageAdapter } from '../services/storageService.js';
+import { assertSafeFileId, storageAdapter } from '../services/storageService.js';
+import { recordUploadedFile } from '../services/uploadService.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { BadRequestError, ForbiddenError, NotFoundError } from '../utils/errors.js';
 
@@ -14,6 +15,12 @@ export const uploadImage = asyncHandler(async (req, res) => {
     req.file.mimetype,
     visibility
   );
+  try {
+    await recordUploadedFile(req.authUser!.id, saved);
+  } catch (err) {
+    await storageAdapter.deleteImage(visibility, saved.fileId).catch(() => {});
+    throw err;
+  }
   res.status(201).json({
     success: true,
     data: { file: saved },
@@ -21,8 +28,20 @@ export const uploadImage = asyncHandler(async (req, res) => {
   });
 });
 
+export const getPublicImage = asyncHandler(async (req, res) => {
+  const fileId = String(req.params.fileId);
+  assertSafeFileId(fileId);
+
+  const { buffer, mimeType } = await storageAdapter.readPublicImage(fileId);
+  res.setHeader('Content-Type', mimeType);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
+  res.status(200).send(buffer);
+});
+
 export const getPrivateImage = asyncHandler(async (req, res) => {
   const fileId = String(req.params.fileId);
+  assertSafeFileId(fileId);
   const userId = req.authUser!.id;
   const isAdmin = req.authUser!.role === 'admin';
 

@@ -1,10 +1,11 @@
 import mongoose from 'mongoose';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../src/app.js';
 import { connectDatabase, disconnectDatabase } from '../../src/config/db.js';
 import { RecoveryRecordModel } from '../../src/models/RecoveryRecord.js';
 import { UserModel } from '../../src/models/User.js';
+import { contactNotificationService } from '../../src/services/contactNotificationService.js';
 import { hashPassword } from '../../src/utils/crypto.js';
 import { startTestMongo, type TestMongoInstance } from './mongoTestHarness.js';
 
@@ -25,6 +26,12 @@ describe('RECLAIM API Integration Suite', () => {
   let recoveryId = '';
   let recoveryCode = '';
   let privateUploadId = '';
+  let publicUpload: {
+    fileId: string;
+    url: string;
+    mimeType: string;
+    sizeBytes: number;
+  };
 
   beforeAll(async () => {
     mongo = await startTestMongo('reclaim_integration_test');
@@ -34,7 +41,7 @@ describe('RECLAIM API Integration Suite', () => {
     // Create seeded admin directly in DB (admin cannot self-register publicly)
     await UserModel.create({
       fullName: 'Security Admin',
-      email: 'admin@reclaim.test',
+      email: 'admin@atria.edu',
       passwordHash: await hashPassword('AdminPass!2026'),
       role: 'admin',
       affiliation: 'security',
@@ -51,35 +58,67 @@ describe('RECLAIM API Integration Suite', () => {
     const h = await request(app).get('/api/v1/health');
     expect(h.status).toBe(200);
     expect(h.body.data.status).toBe('ok');
+    expect(h.body.data.database).toBe('connected');
+    expect(typeof h.body.data.transactionsSupported).toBe('boolean');
 
     const r = await request(app).get('/api/v1/ready');
     expect(r.status).toBe(200);
     expect(r.body.data.database).toBe('connected');
+    expect(typeof r.body.data.transactionsSupported).toBe('boolean');
   });
 
-  it('registers users, prevents privilege escalation & duplicate email, and handles auth lifecycle', async () => {
-    const regA = await agentA.post('/api/v1/auth/register').send({
-      fullName: 'Alice Owner',
-      email: 'alice@campus.edu',
+  it('registers users, enforces @atria.edu email on register/login, prevents privilege escalation & duplicate email, requires phoneNumber, and handles auth lifecycle', async () => {
+    const nonCollegeReg = await request(app).post('/api/v1/auth/register').send({
+      fullName: 'Personal Email User',
+      email: 'student@gmail.com',
+      password: 'Password123',
+      affiliation: 'student',
+      phoneNumber: '+919876543210'
+    });
+    expect(nonCollegeReg.status).toBe(400);
+    expect(nonCollegeReg.body.error.code).toBe('VALIDATION_ERROR');
+
+    const nonCollegeLogin = await request(app).post('/api/v1/auth/login').send({
+      email: 'student@gmail.com',
+      password: 'Password123'
+    });
+    expect(nonCollegeLogin.status).toBe(400);
+    expect(nonCollegeLogin.body.error.code).toBe('VALIDATION_ERROR');
+
+    const missingPhone = await request(app).post('/api/v1/auth/register').send({
+      fullName: 'No Phone User',
+      email: 'nophone@atria.edu',
       password: 'Password123',
       affiliation: 'student'
     });
+    expect(missingPhone.status).toBe(400);
+    expect(missingPhone.body.error.code).toBe('VALIDATION_ERROR');
+
+    const regA = await agentA.post('/api/v1/auth/register').send({
+      fullName: 'Alice Owner',
+      email: 'alice@atria.edu',
+      password: 'Password123',
+      affiliation: 'student',
+      phoneNumber: '+919876543210'
+    });
     expect(regA.status).toBe(201);
     expect(regA.body.data.user.role).toBe('user');
+    expect(regA.body.data.user.phoneNumber).toBe('+919876543210');
     expect(regA.body.data.user.passwordHash).toBeUndefined();
 
     // Duplicate email rejected
     const dup = await request(app).post('/api/v1/auth/register').send({
       fullName: 'Alice Clone',
-      email: 'alice@campus.edu',
+      email: 'alice@atria.edu',
       password: 'Password123',
-      affiliation: 'student'
+      affiliation: 'student',
+      phoneNumber: '+919876543219'
     });
     expect(dup.status).toBe(409);
 
-    // Invalid password rejected with 400
+    // Invalid password rejected with 401
     const badLogin = await request(app).post('/api/v1/auth/login').send({
-      email: 'alice@campus.edu',
+      email: 'alice@atria.edu',
       password: 'WrongPassword1'
     });
     expect(badLogin.status).toBe(401);
@@ -87,17 +126,19 @@ describe('RECLAIM API Integration Suite', () => {
     // Register User B & User C
     const regB = await agentB.post('/api/v1/auth/register').send({
       fullName: 'Bob Finder',
-      email: 'bob@campus.edu',
+      email: 'bob@atria.edu',
       password: 'Password123',
-      affiliation: 'student'
+      affiliation: 'student',
+      phoneNumber: '+919876543211'
     });
     expect(regB.status).toBe(201);
 
     const regC = await agentC.post('/api/v1/auth/register').send({
       fullName: 'Charlie Intruder',
-      email: 'charlie@campus.edu',
+      email: 'charlie@atria.edu',
       password: 'Password123',
-      affiliation: 'student'
+      affiliation: 'student',
+      phoneNumber: '+919876543212'
     });
     expect(regC.status).toBe(201);
 
@@ -107,7 +148,7 @@ describe('RECLAIM API Integration Suite', () => {
     expect(afterLogout.status).toBe(401);
 
     const loginA = await agentA.post('/api/v1/auth/login').send({
-      email: 'alice@campus.edu',
+      email: 'alice@atria.edu',
       password: 'Password123'
     });
     expect(loginA.status).toBe(200);
@@ -136,6 +177,12 @@ describe('RECLAIM API Integration Suite', () => {
       .attach('image', validPng, { filename: 'proof.png', contentType: 'image/png' });
     expect(goodUpload.status).toBe(201);
     privateUploadId = goodUpload.body.data.file.fileId;
+
+    const goodPublicUpload = await agentB
+      .post('/api/v1/uploads/images?visibility=public')
+      .attach('image', validPng, { filename: 'found-item.png', contentType: 'image/png' });
+    expect(goodPublicUpload.status).toBe(201);
+    publicUpload = goodPublicUpload.body.data.file;
   });
 
   it('supports lost & found report CRUD, keeps private evidence hidden publicly, and generates matches', async () => {
@@ -155,7 +202,22 @@ describe('RECLAIM API Integration Suite', () => {
     expect(lostRes.status).toBe(201);
     lostReportId = lostRes.body.data.report.id;
 
-    // Found report by User B with private prompt & private image
+    // Found report without required publicImage must be rejected with 400 VALIDATION_ERROR
+    const missingPhotoFound = await agentB.post('/api/v1/reports').send({
+      type: 'found',
+      category: 'electronics',
+      title: 'Missing Photo Headphones',
+      description: 'Attempting to submit found item without required item photograph.',
+      primaryColor: 'black',
+      locationZone: 'Main Library',
+      locationDetail: 'Second floor study desks',
+      incidentDate: new Date(Date.now() - 3 * 3600 * 1000).toISOString(),
+      verificationPrompts: [{ question: 'Sticker inside case?', answer: 'Spacecraft' }]
+    });
+    expect(missingPhotoFound.status).toBe(400);
+    expect(missingPhotoFound.body.error.code).toBe('VALIDATION_ERROR');
+
+    // Found report by User B with required publicImage, private prompt & private image
     const foundRes = await agentB.post('/api/v1/reports').send({
       type: 'found',
       category: 'electronics',
@@ -168,6 +230,12 @@ describe('RECLAIM API Integration Suite', () => {
       locationDetail: 'Second floor study desks',
       incidentDate: new Date(Date.now() - 3 * 3600 * 1000).toISOString(),
       custodyLocation: 'Main Library Desk',
+      publicImage: {
+        fileId: publicUpload.fileId,
+        url: publicUpload.url,
+        mimeType: publicUpload.mimeType,
+        sizeBytes: publicUpload.sizeBytes
+      },
       confidentialNotes: 'Silver spacecraft sticker inside zip mesh pocket',
       verificationPrompts: [
         {
@@ -185,14 +253,26 @@ describe('RECLAIM API Integration Suite', () => {
     expect(foundRes.body.data.matchesGenerated).toBeGreaterThanOrEqual(1);
     foundReportId = foundRes.body.data.report.id;
 
-    // Public detail (User C / unauthenticated) must NOT expose confidentialNotes or answerHash
+    // Public detail (User C / unauthenticated) must NOT expose confidentialNotes, answerHash, answerEncrypted, or phoneNumber
+    const publicList = await request(app).get('/api/v1/reports');
+    expect(publicList.status).toBe(200);
+    expect(JSON.stringify(publicList.body)).not.toContain('9876543211');
+
     const publicDetail = await agentC.get(`/api/v1/reports/${foundReportId}`);
     expect(publicDetail.status).toBe(200);
     expect(publicDetail.body.data.privateEvidence).toBeUndefined();
+    expect(JSON.stringify(publicDetail.body)).not.toContain('9876543211');
     const prompts = publicDetail.body.data.report.verificationPromptsPublic;
     expect(prompts).toHaveLength(1);
     expect(prompts[0].answerHash).toBeUndefined();
+    expect(prompts[0].answerEncrypted).toBeUndefined();
     promptId = prompts[0].promptId;
+
+    // Owner detail must ALSO never return raw expected answers (answerHash / answerEncrypted)
+    const ownerDetail = await agentB.get(`/api/v1/reports/${foundReportId}`);
+    expect(ownerDetail.status).toBe(200);
+    expect(ownerDetail.body.data.privateEvidence.verificationPrompts[0].answerHash).toBeUndefined();
+    expect(ownerDetail.body.data.privateEvidence.verificationPrompts[0].answerEncrypted).toBeUndefined();
 
     // Private image blocked for User C, allowed for owner User B
     const deniedImg = await agentC.get(`/api/v1/uploads/private/${privateUploadId}`);
@@ -217,7 +297,16 @@ describe('RECLAIM API Integration Suite', () => {
     expect(editRes.status).toBe(200);
   });
 
-  it('prevents self-claiming, flags wrong verification answers without leaking them, and handles claim approval', async () => {
+  it('prevents self-claiming, keeps mismatches submitted for manual review, and auto-approves + dispatches dual contacts when all prompts verify', async () => {
+    const contactSpy = vi
+      .spyOn(contactNotificationService, 'sendApprovalContactMessages')
+      .mockResolvedValue({
+        emailSent: true,
+        whatsappSent: false,
+        finderWhatsappLink: 'https://wa.me/919876543210',
+        claimantWhatsappLink: 'https://wa.me/919876543211'
+      });
+
     // Self-claim blocked
     const selfClaim = await agentB.post('/api/v1/claims').send({
       foundReportId,
@@ -226,13 +315,15 @@ describe('RECLAIM API Integration Suite', () => {
     });
     expect(selfClaim.status).toBe(403);
 
-    // Charlie submits wrong answer
+    // Charlie submits wrong answer -> NOT auto-approved (stays submitted)
     const wrongClaim = await agentC.post('/api/v1/claims').send({
       foundReportId,
       answers: [{ promptId, answer: 'Butterfly' }],
       supportingEvidence: 'I think it has a butterfly sticker inside.'
     });
     expect(wrongClaim.status).toBe(201);
+    expect(wrongClaim.body.data.claim.status).toBe('submitted');
+    expect(contactSpy).not.toHaveBeenCalled();
     // Security: claimant must NEVER see promptEvaluationSummary or automatedCheck
     expect(wrongClaim.body.data.claim.automatedCheck).toBeUndefined();
     expect(wrongClaim.body.data.claim.promptEvaluationSummary).toBeUndefined();
@@ -261,32 +352,61 @@ describe('RECLAIM API Integration Suite', () => {
     });
     expect(rejectRes.status).toBe(200);
 
-    // Alice submits valid claim with correct answer (case-insensitive)
+    // Alice submits valid claim with extra filler phrasing -> semantic matcher matches 1/1 -> AUTO-APPROVED!
     const validClaim = await agentA.post('/api/v1/claims').send({
       foundReportId,
       lostReportId,
       matchId,
-      answers: [{ promptId, answer: '  spacecraft  ' }],
+      answers: [{ promptId, answer: 'it has a silver spacecraft sticker inside' }],
       supportingEvidence: 'Purchased at Sony Center; green velcro tie on cable.'
     });
     expect(validClaim.status).toBe(201);
+    expect(validClaim.body.data.claim.status).toBe('approved');
+    expect(validClaim.body.data.claim.promptEvaluationSummary).toBeUndefined();
     claimAId = validClaim.body.data.claim.id;
 
-    // Alice cannot approve her own claim
-    const selfApprove = await agentA.post(`/api/v1/claims/${claimAId}/review`).send({
-      decision: 'approved'
-    });
-    expect(selfApprove.status).toBe(403);
+    // Dual notification dispatcher triggered with finder & claimant phone numbers and recovery code
+    expect(contactSpy).toHaveBeenCalledTimes(1);
+    expect(contactSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        finder: expect.objectContaining({ phoneNumber: '+919876543211' }),
+        claimant: expect.objectContaining({ phoneNumber: '+919876543210' }),
+        recovery: expect.objectContaining({ confirmationCode: expect.any(String) })
+      })
+    );
+    contactSpy.mockRestore();
 
-    // Finder Bob approves Alice's claim -> reserves report & creates recovery record
-    const approveRes = await agentB.post(`/api/v1/claims/${claimAId}/review`).send({
-      decision: 'approved',
-      reviewNote: 'All private details match.',
-      collectionPoint: 'Main Library Security Desk',
-      handoverInstructions: 'Meet at 4 PM with student ID.'
-    });
-    expect(approveRes.status).toBe(200);
-    recoveryId = approveRes.body.data.recoveryId;
+    // Finder Bob inspects Alice's claim and sees semantic match + submittedAnswer decrypted for review + approved status
+    const incomingWithAlice = await agentB.get('/api/v1/claims/incoming');
+    expect(incomingWithAlice.status).toBe(200);
+    const aliceIncoming = incomingWithAlice.body.data.items.find(
+      (c: { id: string }) => c.id === claimAId
+    );
+    expect(aliceIncoming.status).toBe('approved');
+    expect(aliceIncoming.automatedCheck.matchedPrompts).toBe(1);
+    expect(aliceIncoming.promptEvaluationSummary[0].matched).toBe(true);
+    expect(aliceIncoming.promptEvaluationSummary[0].matchType).toBe('semantic');
+    expect(aliceIncoming.promptEvaluationSummary[0].submittedAnswer).toBe(
+      'it has a silver spacecraft sticker inside'
+    );
+
+    // Recovery record was automatically created during auto-approval
+    const aliceRecoveries = await agentA.get('/api/v1/recoveries');
+    expect(aliceRecoveries.status).toBe(200);
+    expect(aliceRecoveries.body.data.items.length).toBe(1);
+    const autoRecA = aliceRecoveries.body.data.items[0];
+    recoveryId = autoRecA.id;
+    expect(autoRecA.counterpartName).toBe('Bob Finder');
+    expect(autoRecA.counterpartPhone).toBe('+919876543211');
+    expect(autoRecA.whatsappUrl).toMatch(/^https:\/\/wa\.me\/919876543211\?text=/);
+
+    const bobRecoveries = await agentB.get('/api/v1/recoveries');
+    expect(bobRecoveries.status).toBe(200);
+    expect(bobRecoveries.body.data.items[0].counterpartName).toBe('Alice Owner');
+    expect(bobRecoveries.body.data.items[0].counterpartPhone).toBe('+919876543210');
+    expect(bobRecoveries.body.data.items[0].whatsappUrl).toMatch(
+      /^https:\/\/wa\.me\/919876543210\?text=/
+    );
 
     // Report is now reserved; editing is locked (409)
     const lockedEdit = await agentB.patch(`/api/v1/reports/${foundReportId}`).send({
@@ -380,7 +500,7 @@ describe('RECLAIM API Integration Suite', () => {
 
     // Admin signs in
     const adminLogin = await adminAgent.post('/api/v1/auth/login').send({
-      email: 'admin@reclaim.test',
+      email: 'admin@atria.edu',
       password: 'AdminPass!2026'
     });
     expect(adminLogin.status).toBe(200);
@@ -403,7 +523,7 @@ describe('RECLAIM API Integration Suite', () => {
     // Admin suspends Charlie and verifies Charlie's session is revoked
     const usersList = await adminAgent.get('/api/v1/admin/users');
     const charlieUser = usersList.body.data.items.find(
-      (u: { email: string }) => u.email === 'charlie@campus.edu'
+      (u: { email: string }) => u.email === 'charlie@atria.edu'
     );
     const suspendRes = await adminAgent
       .patch(`/api/v1/admin/users/${charlieUser.id}/status`)
@@ -424,5 +544,141 @@ describe('RECLAIM API Integration Suite', () => {
     // Verify recovery count in DB
     const completedCount = await RecoveryRecordModel.countDocuments({ status: 'completed' });
     expect(completedCount).toBe(1);
+  });
+
+  it('keeps partial-match claims in submitted state for manual finder approval and dispatches contacts upon approval', async () => {
+    const manualSpy = vi
+      .spyOn(contactNotificationService, 'sendApprovalContactMessages')
+      .mockResolvedValue({ emailSent: true, whatsappSent: false });
+
+    const twoPromptFound = await agentB.post('/api/v1/reports').send({
+      type: 'found',
+      category: 'wallets',
+      title: 'Blue Leather Cardholder',
+      description: 'Found dark blue leather cardholder near Science Lobby.',
+      primaryColor: 'blue',
+      locationZone: 'Science Building',
+      locationDetail: 'Atrium desk',
+      incidentDate: new Date(Date.now() - 2 * 3600 * 1000).toISOString(),
+      custodyLocation: 'Campus Security Desk',
+      publicImage: {
+        fileId: publicUpload.fileId,
+        url: publicUpload.url,
+        mimeType: publicUpload.mimeType,
+        sizeBytes: publicUpload.sizeBytes
+      },
+      verificationPrompts: [
+        { question: 'Card inside?', answer: 'Library' },
+        { question: 'ZIP code printed on card?', answer: '560001' }
+      ]
+    });
+    expect(twoPromptFound.status).toBe(201);
+    const twoPromptId = twoPromptFound.body.data.report.id;
+    const detail = await agentA.get(`/api/v1/reports/${twoPromptId}`);
+    const pList = detail.body.data.report.verificationPromptsPublic as Array<{ promptId: string }>;
+
+    // Alice matches 1 of 2 prompts -> must NOT auto-approve
+    const partialClaim = await agentA.post('/api/v1/claims').send({
+      foundReportId: twoPromptId,
+      answers: [
+        { promptId: pList[0]!.promptId, answer: 'Library' },
+        { promptId: pList[1]!.promptId, answer: '560002' }
+      ],
+      supportingEvidence: 'It has my campus library card inside.'
+    });
+    expect(partialClaim.status).toBe(201);
+    expect(partialClaim.body.data.claim.status).toBe('submitted');
+    expect(manualSpy).not.toHaveBeenCalled();
+
+    // Claimant cannot approve own partial claim
+    const selfApprove = await agentA
+      .post(`/api/v1/claims/${partialClaim.body.data.claim.id}/review`)
+      .send({ decision: 'approved' });
+    expect(selfApprove.status).toBe(403);
+
+    // Finder Bob approves manually -> triggers dual notification dispatcher
+    const bobApprove = await agentB
+      .post(`/api/v1/claims/${partialClaim.body.data.claim.id}/review`)
+      .send({ decision: 'approved', reviewNote: 'Verified manually in person.' });
+    expect(bobApprove.status).toBe(200);
+    expect(bobApprove.body.data.claim.status).toBe('approved');
+    expect(manualSpy).toHaveBeenCalledTimes(1);
+    manualSpy.mockRestore();
+  });
+
+  it('resets password via email OTP verification, revokes active sessions, and blocks OTP/token reuse', async () => {
+    let capturedOtp = '';
+    const otpSpy = vi
+      .spyOn(contactNotificationService, 'sendPasswordResetOtpEmail')
+      .mockImplementation(async (input) => {
+        capturedOtp = input.otp;
+        return true;
+      });
+
+    // Ensure Alice is logged in before reset so we can verify session revocation
+    const preLogin = await agentA.post('/api/v1/auth/login').send({
+      email: 'alice@atria.edu',
+      password: 'Password123'
+    });
+    expect(preLogin.status).toBe(200);
+
+    const forgotRes = await request(app).post('/api/v1/auth/forgot-password').send({
+      email: 'alice@atria.edu'
+    });
+    expect(forgotRes.status).toBe(200);
+    expect(otpSpy).toHaveBeenCalledTimes(1);
+    expect(capturedOtp).toMatch(/^\d{6}$/);
+
+    // Wrong OTP is rejected
+    const wrongOtpRes = await request(app).post('/api/v1/auth/verify-reset-otp').send({
+      email: 'alice@atria.edu',
+      otp: capturedOtp === '000000' ? '111111' : '000000'
+    });
+    expect(wrongOtpRes.status).toBe(400);
+
+    // Correct OTP issues a single-use resetToken
+    const verifyRes = await request(app).post('/api/v1/auth/verify-reset-otp').send({
+      email: 'alice@atria.edu',
+      otp: capturedOtp
+    });
+    expect(verifyRes.status).toBe(200);
+    const resetToken = verifyRes.body.data.resetToken as string;
+    expect(typeof resetToken).toBe('string');
+
+    // Complete password reset
+    const resetRes = await request(app).post('/api/v1/auth/reset-password').send({
+      email: 'alice@atria.edu',
+      resetToken,
+      newPassword: 'ResetPass!2026'
+    });
+    expect(resetRes.status).toBe(200);
+    expect(resetRes.body.data.reset).toBe(true);
+
+    // Reset token cannot be reused
+    const reuseRes = await request(app).post('/api/v1/auth/reset-password').send({
+      email: 'alice@atria.edu',
+      resetToken,
+      newPassword: 'AnotherPass!2026'
+    });
+    expect(reuseRes.status).toBe(400);
+
+    // Existing session cookie was invalidated
+    const oldSessionMe = await agentA.get('/api/v1/auth/me');
+    expect(oldSessionMe.status).toBe(401);
+
+    // Old password rejected, new password works
+    const oldLogin = await request(app).post('/api/v1/auth/login').send({
+      email: 'alice@atria.edu',
+      password: 'Password123'
+    });
+    expect(oldLogin.status).toBe(401);
+
+    const newLogin = await agentA.post('/api/v1/auth/login').send({
+      email: 'alice@atria.edu',
+      password: 'ResetPass!2026'
+    });
+    expect(newLogin.status).toBe(200);
+
+    otpSpy.mockRestore();
   });
 });

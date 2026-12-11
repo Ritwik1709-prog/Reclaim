@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, KeyRound, Shield } from 'lucide-react';
+import { CheckCircle2, ExternalLink, KeyRound, MessageCircle, Phone, Shield } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Alert } from '../components/ui/Alert';
@@ -92,9 +92,39 @@ export default function RecoveryPage() {
                   <p className="mt-1">{rec.handoverInstructions}</p>
                 </div>
 
+                {(rec.counterpartName || rec.counterpartPhone || rec.whatsappUrl) && (
+                  <div className="flex flex-col justify-between gap-3 rounded-xl border border-brand-600/30 bg-brand-50/70 p-4 sm:flex-row sm:items-center">
+                    <div className="space-y-1">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-brand-700">
+                        Coordinate Meetup
+                      </p>
+                      <p className="text-sm font-medium text-ink">
+                        {rec.viewerRole === 'claimant' ? 'Finder' : 'Verified Owner'}:{' '}
+                        {rec.counterpartName || 'Verified Campus Member'}
+                      </p>
+                      <p className="flex items-center gap-1.5 text-sm text-ink-muted">
+                        <Phone className="h-3.5 w-3.5 text-brand-700" aria-hidden="true" />
+                        <span>{rec.counterpartPhone || 'Phone number not provided'}</span>
+                      </p>
+                    </div>
+                    {rec.whatsappUrl && (
+                      <a
+                        href={rec.whatsappUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center justify-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+                      >
+                        <MessageCircle className="h-4 w-4" aria-hidden="true" />
+                        Message on WhatsApp
+                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                      </a>
+                    )}
+                  </div>
+                )}
+
                 {rec.viewerRole === 'claimant' && rec.confirmationCode && (
-                  <div className="rounded-lg border border-emerald-500/40 bg-emerald-950/60 p-4">
-                    <div className="flex items-center gap-2 text-emerald-300">
+                  <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-4">
+                    <div className="flex items-center gap-2 text-emerald-800">
                       <KeyRound className="h-4 w-4" aria-hidden="true" />
                       <p className="text-xs font-semibold uppercase tracking-wider">
                         Your Single-Use Handover Confirmation Code
@@ -102,11 +132,11 @@ export default function RecoveryPage() {
                     </div>
                     <p
                       data-testid="recovery-confirmation-code"
-                      className="mt-2 font-mono text-2xl font-bold tracking-widest text-emerald-100"
+                      className="mt-2 font-mono text-2xl font-bold tracking-widest text-emerald-950"
                     >
                       {rec.confirmationCode}
                     </p>
-                    <p className="mt-1 text-xs text-emerald-200">
+                    <p className="mt-1 text-xs text-emerald-800">
                       Share this code only in person when receiving your item from{' '}
                       {rec.finderName || 'the finder'}.
                     </p>

@@ -13,26 +13,36 @@ export default {
     extend: {
       colors: {
         surface: {
-          DEFAULT: '#0B0B0A',
-          muted: '#1C1A15',
-          elevated: '#14130F'
+          DEFAULT: '#FFFFFF',
+          muted: '#F5F6F8',
+          elevated: '#FFFFFF'
         },
         ink: {
-          DEFAULT: '#F3ECE0',
-          muted: '#C7BEA9',
-          subtle: '#A39884'
+          DEFAULT: '#353839',
+          muted: '#5F636E',
+          subtle: '#6B7280'
         },
         brand: {
-          50: '#211C13',
-          100: '#312818',
-          500: '#C5A875',
-          600: '#B69A69',
-          700: '#D4B886',
-          800: '#EEE5D4'
+          50: '#EBF9F5',
+          100: '#D1F4EA',
+          500: '#04B488',
+          600: '#028463',
+          700: '#026D51',
+          800: '#01523D'
         },
         accent: {
-          600: '#1B6858',
-          700: '#155447'
+          500: '#5D6BFF',
+          600: '#04B488',
+          700: '#038C69'
+        },
+        groww: {
+          dark: '#060809',
+          darkInk: '#F2F5F7',
+          indigo: '#5D6BFF',
+          olive: '#A6C44C',
+          mint: '#04B488',
+          aqua: '#00D09C',
+          border: '#E7E8E9'
         },
         cinema: {
           bg: '#000000',
@@ -43,13 +53,15 @@ export default {
           gold: '#B69A69',
           goldDeep: '#796343'
         },
-        border: 'rgba(182, 154, 105, 0.22)'
+        border: '#E7E8E9'
       },
       fontFamily: {
-        sans: ['Inter', 'system-ui', '-apple-system', 'Segoe UI', 'sans-serif'],
-        display: ['"Cormorant Garamond"', 'Georgia', 'serif'],
+        display: ['"Plus Jakarta Sans"', 'Inter', 'system-ui', 'sans-serif'],
+        sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+        mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
         serif: ['"Cormorant Garamond"', 'Georgia', 'serif'],
-        mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace']
+        exotic: ['"Plus Jakarta Sans"', 'Inter', 'system-ui', 'sans-serif'],
+        accent: ['"Plus Jakarta Sans"', 'Inter', 'system-ui', 'sans-serif']
       }
     }
   },

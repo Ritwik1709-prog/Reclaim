@@ -8,9 +8,12 @@ import { SessionModel } from '../models/Session.js';
 import { UserModel } from '../models/User.js';
 import { ConflictError, NotFoundError } from '../utils/errors.js';
 import { recordAudit } from './auditService.js';
+import { revokeUserSessions } from './authService.js';
 import { reviewClaim } from './claimService.js';
+import { inspectDatabaseIntegrity } from './integrityService.js';
 import { createNotification } from './notificationService.js';
 import { toPublicReportDTO } from './reportService.js';
+import { cleanupOrphanedUploads } from './uploadService.js';
 
 export async function getAdminOverview() {
   const [
@@ -243,6 +246,34 @@ export async function setUserStatus(
     status: user.status,
     suspensionReason: user.suspensionReason
   };
+}
+
+export async function adminRevokeUserSessions(
+  targetUserId: string,
+  adminId: string,
+  requestId?: string
+) {
+  const user = await UserModel.findById(targetUserId).select('_id');
+  if (!user) throw new NotFoundError('User not found');
+  return revokeUserSessions(targetUserId, adminId, 'admin', requestId);
+}
+
+export async function runAdminIntegrityAudit() {
+  return inspectDatabaseIntegrity();
+}
+
+export async function runAdminOrphanCleanup(adminId: string, requestId?: string) {
+  const result = await cleanupOrphanedUploads(24);
+  await recordAudit({
+    actorId: adminId,
+    actorRole: 'admin',
+    action: 'admin.uploads.cleanup_orphans',
+    entityType: 'system',
+    outcome: 'success',
+    metadata: result,
+    requestId
+  });
+  return result;
 }
 
 export async function listAuditLogs(page = 1, limit = 30) {

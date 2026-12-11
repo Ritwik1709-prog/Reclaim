@@ -1,14 +1,25 @@
+import crypto from 'node:crypto';
 import { env } from '../config/env.js';
+import { PasswordResetOtpModel } from '../models/PasswordResetOtp.js';
 import { SessionModel } from '../models/Session.js';
 import { UserModel, type IUser } from '../models/User.js';
 import {
   generateOpaqueToken,
   hashPassword,
   sha256Hex,
+  timingSafeHexEqual,
   verifyPassword
 } from '../utils/crypto.js';
-import { ConflictError, ForbiddenError, UnauthorizedError } from '../utils/errors.js';
+import {
+  AppError,
+  BadRequestError,
+  ConflictError,
+  ForbiddenError,
+  TooManyRequestsError,
+  UnauthorizedError
+} from '../utils/errors.js';
 import { recordAudit } from './auditService.js';
+import { contactNotificationService } from './contactNotificationService.js';
 
 export interface PublicUserDTO {
   id: string;
@@ -48,7 +59,7 @@ export async function registerUser(
     affiliation: 'student' | 'faculty' | 'staff' | 'security';
     campusIdNumber?: string;
     department?: string;
-    phoneNumber?: string;
+    phoneNumber: string;
   },
   meta: { userAgent?: string; ipAddress?: string; requestId?: string }
 ) {
@@ -197,6 +208,31 @@ export async function logoutSession(
   }
 }
 
+export async function revokeUserSessions(
+  targetUserId: string,
+  actorId: string,
+  actorRole: string,
+  requestId?: string
+): Promise<{ revokedCount: number }> {
+  const result = await SessionModel.updateMany(
+    { userId: targetUserId, revokedAt: { $exists: false } },
+    { $set: { revokedAt: new Date() } }
+  );
+
+  await recordAudit({
+    actorId,
+    actorRole,
+    action: 'user.sessions_revoked',
+    entityType: 'user',
+    entityId: targetUserId,
+    outcome: 'success',
+    metadata: { revokedCount: result.modifiedCount },
+    requestId
+  });
+
+  return { revokedCount: result.modifiedCount };
+}
+
 export async function getUserProfile(userId: string): Promise<PublicUserDTO> {
   const user = await UserModel.findById(userId);
   if (!user) {
@@ -226,4 +262,210 @@ export async function updateUserProfile(
 
   await user.save();
   return toUserDTO(user);
+}
+
+function hmacPasswordResetOtp(email: string, otp: string): string {
+  return crypto
+    .createHmac('sha256', env.VERIFICATION_HMAC_SECRET)
+    .update(`pwd-reset:${email.trim().toLowerCase()}:${otp.trim()}`, 'utf8')
+    .digest('hex');
+}
+
+export async function requestPasswordResetOtp(
+  input: { email: string },
+  meta: { ipAddress?: string; requestId?: string }
+): Promise<{ message: string; expiresInMinutes: number }> {
+  const normalizedEmail = input.email.trim().toLowerCase();
+  const expiresInMinutes = 10;
+
+  // Fail clearly when SMTP credentials are absent outside automated test mocks
+  if ((!env.SMTP_USER || !env.SMTP_PASS) && env.NODE_ENV !== 'test') {
+    throw new AppError(
+      'Password reset email delivery is not configured on the server (missing SMTP_USER / SMTP_PASS).',
+      503,
+      'EMAIL_SERVICE_NOT_CONFIGURED'
+    );
+  }
+
+  const user = await UserModel.findOne({ email: normalizedEmail });
+  if (!user || user.status === 'suspended') {
+    await recordAudit({
+      actorId: user?._id.toString(),
+      action: 'user.password_reset_requested',
+      entityType: 'user',
+      outcome: 'blocked',
+      metadata: { reason: user ? 'account_suspended' : 'unknown_email' },
+      requestId: meta.requestId,
+      ipAddress: meta.ipAddress
+    });
+    return {
+      expiresInMinutes,
+      message:
+        'If an active account exists for this email, a 6-digit OTP has been sent to your mailbox.'
+    };
+  }
+
+  const otp = crypto.randomInt(100000, 1000000).toString();
+  const expiresAt = new Date(Date.now() + expiresInMinutes * 60 * 1000);
+
+  await PasswordResetOtpModel.deleteMany({
+    email: normalizedEmail,
+    usedAt: { $exists: false }
+  });
+
+  const otpDoc = await PasswordResetOtpModel.create({
+    userId: user._id,
+    email: normalizedEmail,
+    otpHmac: hmacPasswordResetOtp(normalizedEmail, otp),
+    attempts: 0,
+    expiresAt
+  });
+
+  const sent = await contactNotificationService.sendPasswordResetOtpEmail({
+    to: normalizedEmail,
+    fullName: user.fullName,
+    otp,
+    expiresMinutes: expiresInMinutes
+  });
+
+  if (!sent) {
+    await PasswordResetOtpModel.deleteOne({ _id: otpDoc._id });
+    throw new AppError(
+      'Password reset email delivery is not configured on the server (missing SMTP_USER / SMTP_PASS).',
+      503,
+      'EMAIL_SERVICE_NOT_CONFIGURED'
+    );
+  }
+
+  await recordAudit({
+    actorId: user._id.toString(),
+    actorRole: user.role,
+    action: 'user.password_reset_requested',
+    entityType: 'user',
+    entityId: user._id.toString(),
+    outcome: 'success',
+    requestId: meta.requestId,
+    ipAddress: meta.ipAddress
+  });
+
+  return {
+    expiresInMinutes,
+    message:
+      'If an active account exists for this email, a 6-digit OTP has been sent to your mailbox.'
+  };
+}
+
+export async function verifyPasswordResetOtp(
+  input: { email: string; otp: string },
+  meta: { ipAddress?: string; requestId?: string }
+): Promise<{ resetToken: string }> {
+  const normalizedEmail = input.email.trim().toLowerCase();
+  const otpDoc = await PasswordResetOtpModel.findOne({
+    email: normalizedEmail,
+    usedAt: { $exists: false },
+    expiresAt: { $gt: new Date() }
+  }).sort({ createdAt: -1 });
+
+  if (!otpDoc) {
+    throw new BadRequestError('Invalid or expired verification OTP.', 'INVALID_RESET_OTP');
+  }
+
+  if (otpDoc.attempts >= 5) {
+    throw new TooManyRequestsError(
+      'Too many failed OTP attempts. Please request a new OTP.',
+      'OTP_ATTEMPTS_EXCEEDED'
+    );
+  }
+
+  const submittedHmac = hmacPasswordResetOtp(normalizedEmail, input.otp);
+  if (!timingSafeHexEqual(otpDoc.otpHmac, submittedHmac)) {
+    await PasswordResetOtpModel.updateOne(
+      { _id: otpDoc._id, attempts: { $lt: 5 } },
+      { $inc: { attempts: 1 } }
+    );
+    await recordAudit({
+      actorId: otpDoc.userId.toString(),
+      action: 'user.password_reset_otp_failed',
+      entityType: 'user',
+      entityId: otpDoc.userId.toString(),
+      outcome: 'failure',
+      requestId: meta.requestId,
+      ipAddress: meta.ipAddress
+    });
+    throw new BadRequestError('Invalid or expired verification OTP.', 'INVALID_RESET_OTP');
+  }
+
+  const resetToken = generateOpaqueToken(32);
+  otpDoc.resetTokenHash = sha256Hex(resetToken);
+  otpDoc.verifiedAt = new Date();
+  otpDoc.expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+  await otpDoc.save();
+
+  await recordAudit({
+    actorId: otpDoc.userId.toString(),
+    action: 'user.password_reset_otp_verified',
+    entityType: 'user',
+    entityId: otpDoc.userId.toString(),
+    outcome: 'success',
+    requestId: meta.requestId,
+    ipAddress: meta.ipAddress
+  });
+
+  return { resetToken };
+}
+
+export async function completePasswordReset(
+  input: { email: string; resetToken: string; newPassword: string },
+  meta: { ipAddress?: string; requestId?: string }
+): Promise<{ reset: boolean }> {
+  const normalizedEmail = input.email.trim().toLowerCase();
+  const now = new Date();
+
+  const otpDoc = await PasswordResetOtpModel.findOneAndUpdate(
+    {
+      email: normalizedEmail,
+      resetTokenHash: sha256Hex(input.resetToken),
+      verifiedAt: { $exists: true },
+      usedAt: { $exists: false },
+      expiresAt: { $gt: now }
+    },
+    { $set: { usedAt: now } },
+    { new: true }
+  );
+
+  if (!otpDoc) {
+    throw new BadRequestError(
+      'Password reset session is invalid or has expired. Please request a new OTP.',
+      'INVALID_RESET_TOKEN'
+    );
+  }
+
+  const user = await UserModel.findById(otpDoc.userId).select('+passwordHash');
+  if (!user || user.status === 'suspended') {
+    throw new ForbiddenError(
+      'This account cannot be updated.',
+      user?.status === 'suspended' ? 'ACCOUNT_SUSPENDED' : 'FORBIDDEN'
+    );
+  }
+
+  user.passwordHash = await hashPassword(input.newPassword);
+  await user.save();
+
+  await SessionModel.updateMany(
+    { userId: user._id, revokedAt: { $exists: false } },
+    { $set: { revokedAt: now } }
+  );
+
+  await recordAudit({
+    actorId: user._id.toString(),
+    actorRole: user.role,
+    action: 'user.password_reset_completed',
+    entityType: 'user',
+    entityId: user._id.toString(),
+    outcome: 'success',
+    requestId: meta.requestId,
+    ipAddress: meta.ipAddress
+  });
+
+  return { reset: true };
 }

@@ -22,4 +22,7 @@ adminRouter.post(
 );
 adminRouter.get('/users', adminController.users);
 adminRouter.patch('/users/:id/status', validateBody(suspendUserSchema), adminController.updateUserStatus);
+adminRouter.post('/users/:id/revoke-sessions', adminController.revokeSessions);
+adminRouter.get('/integrity', adminController.integrityAudit);
+adminRouter.post('/uploads/cleanup-orphans', adminController.cleanupOrphanUploads);
 adminRouter.get('/audit-logs', adminController.auditLogs);

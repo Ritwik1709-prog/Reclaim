@@ -5,15 +5,26 @@ import type { ReactNode } from 'react';
 import { Route, Routes, MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '../src/app/AuthContext';
+import { ImageUploader } from '../src/components/ImageUploader';
 import { ReportCard } from '../src/components/ReportCard';
 import { EmptyState } from '../src/components/ui/Card';
+import AdminDashboardPage from '../src/pages/AdminDashboardPage';
 import IncomingClaimsPage from '../src/pages/IncomingClaimsPage';
+import LandingPage from '../src/pages/LandingPage';
 import LoginPage from '../src/pages/LoginPage';
 import MatchDetailPage from '../src/pages/MatchDetailPage';
+import ProfilePage from '../src/pages/ProfilePage';
+import RecoveryPage from '../src/pages/RecoveryPage';
+import RegisterPage from '../src/pages/RegisterPage';
+import ReportDetailPage from '../src/pages/ReportDetailPage';
+import ReportFormPage from '../src/pages/ReportFormPage';
+import { adminService } from '../src/services/adminService';
 import { authService } from '../src/services/authService';
 import { claimService } from '../src/services/claimService';
 import { matchService } from '../src/services/matchService';
 import { notificationService } from '../src/services/notificationService';
+import { recoveryService } from '../src/services/recoveryService';
+import { reportService } from '../src/services/reportService';
 
 function TestWrapper({
   children,
@@ -86,11 +97,80 @@ describe('RECLAIM React Component Tests', () => {
     await user.click(screen.getByRole('button', { name: /sign in/i }));
     expect(await screen.findByText(/valid email address/i)).toBeInTheDocument();
 
-    await user.type(screen.getByLabelText(/campus email/i), 'alice@campus.edu');
-    await user.type(screen.getByLabelText(/password/i), 'WrongPass1');
+    await user.type(screen.getByLabelText(/student official college email/i), 'alice@gmail.com');
+    await user.type(screen.getByLabelText(/^password/i), 'WrongPass1');
+    await user.click(screen.getByRole('button', { name: /sign in/i }));
+    expect(await screen.findByText(/ending with @atria\.edu/i)).toBeInTheDocument();
+
+    await user.clear(screen.getByLabelText(/student official college email/i));
+    await user.type(screen.getByLabelText(/student official college email/i), 'alice@atria.edu');
     await user.click(screen.getByRole('button', { name: /sign in/i }));
 
     expect(await screen.findByText('Invalid email or password')).toBeInTheDocument();
+  });
+
+  it('supports Reset Password via email OTP -> verified New Password & Confirm Password modal with eye toggles on LoginPage', async () => {
+    vi.spyOn(authService, 'me').mockRejectedValue(new Error('Unauthorized'));
+    const forgotSpy = vi.spyOn(authService, 'forgotPassword').mockResolvedValue({
+      message:
+        'If an active account exists for this email, a 6-digit OTP has been sent to your mailbox.',
+      expiresInMinutes: 10
+    });
+    const verifyOtpSpy = vi
+      .spyOn(authService, 'verifyResetOtp')
+      .mockResolvedValue({ resetToken: 'reset-tok-1234567890' });
+    const resetSpy = vi.spyOn(authService, 'resetPassword').mockResolvedValue({ reset: true });
+
+    const user = userEvent.setup();
+    render(
+      <TestWrapper>
+        <LoginPage />
+      </TestWrapper>
+    );
+
+    await user.click(screen.getByRole('button', { name: /reset password\?/i }));
+    const dialog = screen.getByRole('dialog', { name: /reset your password/i });
+    expect(dialog).toBeInTheDocument();
+
+    const resetEmailInput = screen.getAllByLabelText(/student official college email/i).at(-1)!;
+    await user.type(resetEmailInput, 'alice@atria.edu');
+    await user.click(screen.getByRole('button', { name: /send otp to email/i }));
+
+    expect(forgotSpy).toHaveBeenCalledWith('alice@atria.edu');
+    expect(await screen.findByLabelText(/email otp/i)).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/email otp/i), '482910');
+    await user.click(screen.getByRole('button', { name: /verify otp/i }));
+
+    expect(verifyOtpSpy).toHaveBeenCalledWith({ email: 'alice@atria.edu', otp: '482910' });
+
+    const newPwdInput = await screen.findByLabelText(/^new password/i);
+    const confirmPwdInput = screen.getByLabelText(/^confirm password/i);
+    expect(newPwdInput).toHaveAttribute('type', 'password');
+    expect(confirmPwdInput).toHaveAttribute('type', 'password');
+
+    await user.click(screen.getByRole('button', { name: /show new password/i }));
+    expect(newPwdInput).toHaveAttribute('type', 'text');
+    await user.click(screen.getByRole('button', { name: /hide new password/i }));
+    expect(newPwdInput).toHaveAttribute('type', 'password');
+
+    await user.type(newPwdInput, 'NewPass!123');
+    await user.type(confirmPwdInput, 'Mismatch!123');
+    await user.click(screen.getByRole('button', { name: /^reset password$/i }));
+    expect(await screen.findByText(/passwords do not match/i)).toBeInTheDocument();
+
+    await user.clear(confirmPwdInput);
+    await user.type(confirmPwdInput, 'NewPass!123');
+    await user.click(screen.getByRole('button', { name: /^reset password$/i }));
+
+    expect(resetSpy).toHaveBeenCalledWith({
+      email: 'alice@atria.edu',
+      resetToken: 'reset-tok-1234567890',
+      newPassword: 'NewPass!123'
+    });
+    expect(
+      await screen.findByText(/your password has been reset\. please sign in/i)
+    ).toBeInTheDocument();
   });
 
   it('displays explainable matching score breakdown in MatchDetailPage', async () => {
@@ -218,7 +298,13 @@ describe('RECLAIM React Component Tests', () => {
             inconsistencyFlags: []
           },
           promptEvaluationSummary: [
-            { promptId: 'p1', question: 'Sticker inside case?', matched: true }
+            {
+              promptId: 'p1',
+              question: 'Sticker inside case?',
+              matched: true,
+              matchType: 'semantic',
+              submittedAnswer: 'silver spacecraft sticker'
+            }
           ],
           supportingEvidence: 'Green velcro tie on USB-C cable.'
         }
@@ -235,6 +321,8 @@ describe('RECLAIM React Component Tests', () => {
       expect(screen.getByText('Black Sony Headphones')).toBeInTheDocument();
     });
     expect(screen.getByText(/Confidential Prompts: 1\/1 matched/i)).toBeInTheDocument();
+    expect(screen.getByText('Semantic Match')).toBeInTheDocument();
+    expect(screen.getByText(/silver spacecraft sticker/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /approve/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /reject/i })).toBeInTheDocument();
   });
@@ -244,5 +332,538 @@ describe('RECLAIM React Component Tests', () => {
       <EmptyState title="Nothing here" description="No items found." />
     );
     expect(screen.getByText('Nothing here')).toBeInTheDocument();
+  });
+
+  it('calls logoutAll, clears query cache, and redirects to /login from ProfilePage', async () => {
+    vi.spyOn(notificationService, 'list').mockResolvedValue({
+      items: [],
+      unreadCount: 0,
+      pagination: { page: 1, limit: 1, total: 0, totalPages: 1 }
+    });
+    vi.spyOn(authService, 'me').mockResolvedValue({
+      user: {
+        id: 'u1',
+        fullName: 'Alice Claimant',
+        email: 'alice@campus.edu',
+        role: 'user',
+        affiliation: 'student',
+        status: 'active',
+        createdAt: '2026-10-01T00:00:00Z'
+      }
+    });
+    const logoutAllSpy = vi
+      .spyOn(authService, 'logoutAll')
+      .mockResolvedValue({ revokedCount: 2 });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const clearSpy = vi.spyOn(qc, 'clear');
+    const user = userEvent.setup();
+
+    render(
+      <QueryClientProvider client={qc}>
+        <AuthProvider>
+          <MemoryRouter initialEntries={['/profile']}>
+            <Routes>
+              <Route path="/profile" element={<ProfilePage />} />
+              <Route path="/login" element={<div>Signed Out Destination</div>} />
+            </Routes>
+          </MemoryRouter>
+        </AuthProvider>
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByText(/security & sessions/i)).toBeInTheDocument();
+    const button = screen.getByRole('button', { name: /log out of all devices/i });
+    await user.click(button);
+
+    await waitFor(() => {
+      expect(logoutAllSpy).toHaveBeenCalledTimes(1);
+      expect(clearSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(await screen.findByText('Signed Out Destination')).toBeInTheDocument();
+  });
+
+  it('allows admin to revoke user sessions with inline confirmation feedback', async () => {
+    vi.spyOn(notificationService, 'list').mockResolvedValue({
+      items: [],
+      unreadCount: 0,
+      pagination: { page: 1, limit: 1, total: 0, totalPages: 1 }
+    });
+    vi.spyOn(authService, 'me').mockResolvedValue({
+      user: {
+        id: 'admin1',
+        fullName: 'Campus Admin',
+        email: 'admin@campus.edu',
+        role: 'admin',
+        affiliation: 'admin',
+        status: 'active',
+        createdAt: '2026-10-01T00:00:00Z'
+      }
+    });
+    vi.spyOn(adminService, 'overview').mockResolvedValue({
+      metrics: {
+        totalUsers: 2,
+        suspendedUsers: 0,
+        activeReports: 1,
+        flaggedReports: 0,
+        recoveredItems: 0,
+        disputedClaims: 0,
+        pendingClaims: 0
+      }
+    });
+    vi.spyOn(adminService, 'users').mockResolvedValue({
+      items: [
+        {
+          id: 'u-bob',
+          fullName: 'Bob Finder',
+          email: 'bob@campus.edu',
+          role: 'user',
+          affiliation: 'staff',
+          status: 'active',
+          createdAt: '2026-10-02T00:00:00Z'
+        }
+      ],
+      pagination: { page: 1, limit: 20, total: 1, totalPages: 1 }
+    });
+    const revokeSpy = vi
+      .spyOn(adminService, 'revokeUserSessions')
+      .mockResolvedValue({ revokedCount: 3 });
+
+    const user = userEvent.setup();
+    render(
+      <TestWrapper initialEntries={['/admin']}>
+        <AdminDashboardPage />
+      </TestWrapper>
+    );
+
+    const revokeBtn = await screen.findByRole('button', { name: /revoke sessions/i });
+    await user.click(revokeBtn);
+
+    expect(revokeSpy).toHaveBeenCalledWith('u-bob');
+    expect(await screen.findByText(/revoked 3 active sessions for bob finder/i)).toBeInTheDocument();
+
+    // Test System Integrity & Storage Health controls
+    const integritySpy = vi.spyOn(adminService, 'getIntegrityAudit').mockResolvedValue({
+      checkedAt: '2026-12-10T15:50:00Z',
+      healthy: false,
+      totalIssues: 2,
+      findings: [
+        {
+          category: 'orphaned_upload_records',
+          severity: 'warning',
+          count: 2,
+          ids: ['orphan-1.png', 'orphan-2.png'],
+          remediationHint: 'Run orphan upload cleanup (>24h).'
+        }
+      ]
+    });
+    const cleanupSpy = vi
+      .spyOn(adminService, 'cleanupOrphanedUploads')
+      .mockResolvedValue({ scanned: 2, deleted: 2, failed: 0 });
+
+    await user.click(screen.getByRole('button', { name: /run integrity audit/i }));
+    expect(integritySpy).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('orphaned_upload_records')).toBeInTheDocument();
+    expect(screen.getByText(/run orphan upload cleanup/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /clean up orphaned uploads/i }));
+    expect(cleanupSpy).toHaveBeenCalledTimes(1);
+    expect(
+      await screen.findByText(/orphan upload cleanup completed: scanned 2, deleted 2, failed 0/i)
+    ).toBeInTheDocument();
+  });
+
+  it('loads authenticated private evidence previews and handles 403 fallback gracefully', async () => {
+    vi.spyOn(notificationService, 'list').mockResolvedValue({
+      items: [],
+      unreadCount: 0,
+      pagination: { page: 1, limit: 1, total: 0, totalPages: 1 }
+    });
+    vi.spyOn(authService, 'me').mockResolvedValue({
+      user: {
+        id: 'u2',
+        fullName: 'Bob Finder',
+        email: 'bob@campus.edu',
+        role: 'user',
+        affiliation: 'staff',
+        status: 'active',
+        createdAt: '2026-10-01T00:00:00Z'
+      }
+    });
+
+    vi.spyOn(reportService, 'getDetail').mockResolvedValue({
+      report: {
+        id: 'r2',
+        reporterId: 'u2',
+        type: 'found',
+        category: 'electronics',
+        title: 'Found Sony Headphones',
+        description: 'Black Sony headphones found in Main Library.',
+        primaryColor: 'black',
+        locationZone: 'Main Library',
+        locationDetail: 'Floor 2',
+        incidentDate: '2026-10-10T12:00:00Z',
+        categoryAttributes: {},
+        status: 'active',
+        flaggedForReview: false,
+        createdAt: '2026-10-10T12:00:00Z',
+        updatedAt: '2026-10-10T12:00:00Z'
+      },
+      privateEvidence: {
+        verificationPrompts: [{ promptId: 'p1', question: 'Sticker inside case?' }],
+        privateImage: {
+          fileId: 'priv-report-123.png',
+          mimeType: 'image/png',
+          sizeBytes: 2048
+        }
+      }
+    });
+
+    const originalCreateObjectURL = URL.createObjectURL;
+    const originalRevokeObjectURL = URL.revokeObjectURL;
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn().mockReturnValue('blob:http://localhost/private-preview-1')
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn()
+    });
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(new Blob(['png'], { type: 'image/png' }), {
+        status: 200,
+        headers: { 'Content-Type': 'image/png' }
+      })
+    );
+
+    const user = userEvent.setup();
+    render(
+      <TestWrapper initialEntries={['/reports/r2']}>
+        <Routes>
+          <Route path="/reports/:id" element={<ReportDetailPage />} />
+        </Routes>
+      </TestWrapper>
+    );
+
+    const viewBtn = await screen.findByRole('button', { name: /view private evidence/i });
+    expect(fetchSpy).toHaveBeenCalledWith(
+      expect.stringContaining('/uploads/private/priv-report-123.png'),
+      expect.objectContaining({ credentials: 'include' })
+    );
+
+    await user.click(viewBtn);
+    expect(
+      await screen.findByRole('dialog')
+    ).toHaveTextContent(/owner & admin private verification photo/i);
+
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: originalCreateObjectURL
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      configurable: true,
+      writable: true,
+      value: originalRevokeObjectURL
+    });
+
+    // Now test graceful 403 fallback in IncomingClaimsPage
+    vi.spyOn(claimService, 'listIncoming').mockResolvedValue({
+      items: [
+        {
+          id: 'c2',
+          foundReportId: 'r2',
+          foundReportTitle: 'Found Sony Headphones',
+          claimantId: 'u1',
+          claimantName: 'Alice',
+          finderId: 'u2',
+          status: 'submitted',
+          attemptNumber: 1,
+          createdAt: '2026-10-10T13:00:00Z',
+          updatedAt: '2026-10-10T13:00:00Z',
+          supportingEvidence: 'Receipt photo attached.',
+          privateAttachment: {
+            fileId: 'priv-claim-denied.png',
+            mimeType: 'image/png',
+            sizeBytes: 1024
+          }
+        }
+      ]
+    });
+
+    fetchSpy.mockResolvedValueOnce(new Response(null, { status: 403 }));
+
+    render(
+      <TestWrapper initialEntries={['/claims/incoming']}>
+        <IncomingClaimsPage />
+      </TestWrapper>
+    );
+
+    expect(
+      await screen.findByText(/you do not have permission to view this private evidence image/i)
+    ).toBeInTheDocument();
+  });
+
+  it('renders Take Photo trigger when enableCamera is set and handles camera permission denial gracefully', async () => {
+    const originalMediaDevices = navigator.mediaDevices;
+    const deniedErr = new DOMException('Permission denied', 'NotAllowedError');
+    const getUserMediaSpy = vi.fn().mockRejectedValueOnce(deniedErr);
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: getUserMediaSpy }
+    });
+
+    const user = userEvent.setup();
+    const { container, rerender } = render(
+      <ImageUploader
+        label="Item Photograph"
+        enableCamera={true}
+        required={true}
+        onChange={() => {}}
+      />
+    );
+
+    const takePhotoBtn = screen.getByRole('button', { name: /take photo/i });
+    expect(takePhotoBtn).toBeInTheDocument();
+    expect(screen.getByText(/upload from device/i)).toBeInTheDocument();
+
+    await user.click(takePhotoBtn);
+
+    expect(getUserMediaSpy).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(/camera permission was denied/i)).toBeInTheDocument();
+    const fallbackInput = container.querySelector('input[type="file"]');
+    expect(fallbackInput).toHaveAttribute('capture', 'environment');
+
+    // Also test active stream cleanup on Cancel
+    const stopSpy = vi.fn();
+    getUserMediaSpy.mockResolvedValueOnce({
+      getTracks: () => [{ stop: stopSpy }]
+    });
+    rerender(
+      <ImageUploader
+        key="reset"
+        label="Item Photograph"
+        enableCamera={true}
+        required={true}
+        onChange={() => {}}
+      />
+    );
+    await user.click(screen.getByRole('button', { name: /take photo/i }));
+    const cancelBtn = await screen.findByRole('button', { name: /cancel/i });
+    await user.click(cancelBtn);
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: originalMediaDevices
+    });
+  });
+
+  it('requires a photo when submitting a new found report in ReportFormPage', async () => {
+    vi.spyOn(notificationService, 'list').mockResolvedValue({
+      items: [],
+      unreadCount: 0,
+      pagination: { page: 1, limit: 1, total: 0, totalPages: 1 }
+    });
+    vi.spyOn(authService, 'me').mockResolvedValue({
+      user: {
+        id: 'u2',
+        fullName: 'Bob Finder',
+        email: 'bob@campus.edu',
+        role: 'user',
+        affiliation: 'staff',
+        status: 'active',
+        createdAt: '2026-10-01T00:00:00Z'
+      }
+    });
+    const createSpy = vi.spyOn(reportService, 'create');
+
+    const user = userEvent.setup();
+    render(
+      <TestWrapper initialEntries={['/reports/found/new']}>
+        <ReportFormPage mode="found" />
+      </TestWrapper>
+    );
+
+    expect(
+      await screen.findByText(/item photograph \(required — click a photo of the found item\)/i)
+    ).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/item title/i), 'Black Leather Wallet');
+    await user.type(
+      screen.getByLabelText(/public description/i),
+      'Found a black leather bifold wallet on the second floor reading table.'
+    );
+    await user.type(screen.getByLabelText(/primary colour/i), 'Black');
+    await user.type(screen.getByLabelText(/specific spot/i), 'Level 2 Table 4');
+    await user.type(
+      screen.getByLabelText(/question shown to claimant/i),
+      'What emblem is inside the wallet?'
+    );
+    await user.type(screen.getByLabelText(/expected answer/i), 'Owl');
+
+    await user.click(screen.getByRole('button', { name: /submit report/i }));
+
+    expect(
+      (await screen.findAllByText(/found item reports must include a photograph of the item/i))
+        .length
+    ).toBeGreaterThanOrEqual(1);
+    expect(createSpy).not.toHaveBeenCalled();
+  });
+
+  it('requires @atria.edu email, matching confirm password with eye toggle, and valid phone on RegisterPage', async () => {
+    vi.spyOn(authService, 'me').mockRejectedValue(new Error('Unauthorized'));
+    const regSpy = vi.spyOn(authService, 'register');
+
+    const user = userEvent.setup();
+    render(
+      <TestWrapper initialEntries={['/register']}>
+        <RegisterPage />
+      </TestWrapper>
+    );
+
+    const newPasswordInput = screen.getByLabelText(/^new password/i);
+    const confirmPasswordInput = screen.getByLabelText(/^confirm password/i);
+    expect(newPasswordInput).toHaveAttribute('type', 'password');
+    await user.click(screen.getByRole('button', { name: /show new password/i }));
+    expect(newPasswordInput).toHaveAttribute('type', 'text');
+
+    await user.type(screen.getByLabelText(/full name/i), 'Alice Owner');
+    await user.type(screen.getByLabelText(/student official college email/i), 'alice@gmail.com');
+    await user.type(screen.getByLabelText(/phone \/ whatsapp number/i), '+919876543210');
+    await user.type(newPasswordInput, 'Password123');
+    await user.type(confirmPasswordInput, 'Different123');
+    await user.click(screen.getByRole('button', { name: /create account/i }));
+
+    expect(await screen.findByText(/ending with @atria\.edu/i)).toBeInTheDocument();
+    expect(await screen.findByText(/passwords do not match/i)).toBeInTheDocument();
+    expect(regSpy).not.toHaveBeenCalled();
+
+    await user.clear(screen.getByLabelText(/student official college email/i));
+    await user.clear(screen.getByLabelText(/phone \/ whatsapp number/i));
+    await user.clear(confirmPasswordInput);
+    await user.type(screen.getByLabelText(/student official college email/i), 'alice@atria.edu');
+    await user.type(confirmPasswordInput, 'Password123');
+    await user.click(screen.getByRole('button', { name: /create account/i }));
+
+    expect(await screen.findByText(/phone \/ whatsapp number is required/i)).toBeInTheDocument();
+    expect(regSpy).not.toHaveBeenCalled();
+  });
+
+  it('displays Coordinate Meetup contact details and WhatsApp link on RecoveryPage', async () => {
+    vi.spyOn(notificationService, 'list').mockResolvedValue({
+      items: [],
+      unreadCount: 0,
+      pagination: { page: 1, limit: 1, total: 0, totalPages: 1 }
+    });
+    vi.spyOn(authService, 'me').mockResolvedValue({
+      user: {
+        id: 'u1',
+        fullName: 'Alice Owner',
+        email: 'alice@campus.edu',
+        role: 'user',
+        affiliation: 'student',
+        phoneNumber: '+919876543210',
+        status: 'active',
+        createdAt: '2026-10-01T00:00:00Z'
+      }
+    });
+    vi.spyOn(recoveryService, 'list').mockResolvedValue({
+      items: [
+        {
+          id: 'rec1',
+          claimId: 'c1',
+          foundReportId: 'r1',
+          foundReportTitle: 'Sony WH-1000XM5 Headphones',
+          claimantId: 'u1',
+          claimantName: 'Alice Owner',
+          finderId: 'u2',
+          finderName: 'Bob Finder',
+          status: 'pending',
+          handoverInstructions: 'Meet at Main Library Security Desk.',
+          collectionPoint: 'Main Library Security Desk',
+          codeExpiresAt: '2026-12-31T10:00:00Z',
+          failedAttempts: 0,
+          maxAttempts: 5,
+          createdAt: '2026-12-10T10:00:00Z',
+          viewerRole: 'claimant',
+          confirmationCode: 'ABCD-2345',
+          counterpartName: 'Bob Finder',
+          counterpartPhone: '+919876543211',
+          whatsappUrl: 'https://wa.me/919876543211?text=Hi'
+        }
+      ]
+    });
+
+    render(
+      <TestWrapper initialEntries={['/recovery']}>
+        <RecoveryPage />
+      </TestWrapper>
+    );
+
+    expect(await screen.findByText(/coordinate meetup/i)).toBeInTheDocument();
+    expect(screen.getByText(/finder: bob finder/i)).toBeInTheDocument();
+    expect(screen.getByText('+919876543211')).toBeInTheDocument();
+    const waLink = screen.getByRole('link', { name: /message on whatsapp/i });
+    expect(waLink).toHaveAttribute('href', 'https://wa.me/919876543211?text=Hi');
+    expect(waLink).toHaveAttribute('target', '_blank');
+  });
+
+  it('renders Groww-inspired LandingPage hero and accessible recovery feature switcher', async () => {
+    vi.spyOn(authService, 'me').mockRejectedValue(new Error('Unauthorized'));
+
+    const user = userEvent.setup();
+    render(
+      <TestWrapper initialEntries={['/']}>
+        <LandingPage />
+      </TestWrapper>
+    );
+
+    expect(
+      screen.getByRole('heading', { name: /reclaim what.s yours/i })
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: /get started/i })[0]).toHaveAttribute(
+      'href',
+      '/register'
+    );
+    expect(screen.queryByPlaceholderText(/search RECLAIM/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Login' })).toHaveAttribute('href', '/login');
+    expect(screen.getByRole('link', { name: 'Sign up' })).toHaveAttribute('href', '/register');
+
+    await user.click(screen.getByRole('button', { name: /verify ownership with smart semantic q&a/i }));
+    expect(screen.getByText(/server-side confidential challenge check/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /coordinate handovers via whatsapp/i }));
+    expect(screen.getByText(/authorized recovery & meetup dispatch/i)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /open recovery desk/i })).toHaveAttribute('href', '/recovery');
+    expect(screen.getByRole('link', { name: /explore active items/i })).toHaveAttribute('href', '/explore');
+    expect(screen.getByRole('link', { name: /see how claims work/i })).toHaveAttribute('href', '/claims');
+
+    // Interactive Hover-Morph Recent Reports Phone + Interactive Recovery Stage Tabs
+    expect(screen.getByText(/campus's #1 recovery platform/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /sony wh-1000xm5 headphones/i }));
+    expect(screen.getByRole('link', { name: /verify ownership/i })).toHaveAttribute('href', '/explore');
+
+    await user.click(screen.getByRole('tab', { name: 'Returned' }));
+    expect(screen.getByText(/handover code confirmed/i)).toBeInTheDocument();
+    expect(screen.getByText(/100% recovered/i)).toBeInTheDocument();
+
+    // Phase 3 sections: Parallax Community Wall, Logo Glow Finale, Ecosystem & Advisory Ticker
+    expect(screen.getByText(/trusted by/i)).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: /no friction, no guesswork\. just reclaim\./i })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: /more from the reclaim platform/i })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /how it works/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /browse campus feed/i })).toHaveAttribute(
+      'href',
+      '/explore'
+    );
+    expect(screen.getAllByText(/campus recovery advisory/i).length).toBeGreaterThanOrEqual(1);
   });
 });

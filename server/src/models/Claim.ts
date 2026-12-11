@@ -6,6 +6,9 @@ export interface IClaimPromptResponse {
   promptId: string;
   question: string;
   matched: boolean;
+  matchType?: 'exact' | 'semantic' | 'fuzzy' | 'none';
+  confidence?: number;
+  submittedAnswerEncrypted?: IEncryptedField;
 }
 
 export interface IClaim extends Document {
@@ -52,7 +55,10 @@ const claimPromptResponseSchema = new Schema<IClaimPromptResponse>(
   {
     promptId: { type: String, required: true },
     question: { type: String, required: true },
-    matched: { type: Boolean, required: true }
+    matched: { type: Boolean, required: true },
+    matchType: { type: String, enum: ['exact', 'semantic', 'fuzzy', 'none'] },
+    confidence: { type: Number, min: 0, max: 1 },
+    submittedAnswerEncrypted: { type: encryptedFieldSchema }
   },
   { _id: false }
 );

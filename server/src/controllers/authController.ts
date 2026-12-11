@@ -1,10 +1,14 @@
 import { env } from '../config/env.js';
 import {
+  completePasswordReset,
   getUserProfile,
   loginUser,
   logoutSession,
   registerUser,
-  updateUserProfile
+  requestPasswordResetOtp,
+  revokeUserSessions,
+  updateUserProfile,
+  verifyPasswordResetOtp
 } from '../services/authService.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 
@@ -66,6 +70,26 @@ export const logout = asyncHandler(async (req, res) => {
   });
 });
 
+export const logoutAll = asyncHandler(async (req, res) => {
+  const result = await revokeUserSessions(
+    req.authUser!.id,
+    req.authUser!.id,
+    req.authUser!.role,
+    req.requestId
+  );
+  res.clearCookie(env.COOKIE_NAME, {
+    httpOnly: true,
+    secure: env.COOKIE_SECURE,
+    sameSite: env.COOKIE_SAME_SITE,
+    path: '/'
+  });
+  res.status(200).json({
+    success: true,
+    data: result,
+    requestId: req.requestId
+  });
+});
+
 export const me = asyncHandler(async (req, res) => {
   const user = await getUserProfile(req.authUser!.id);
   res.status(200).json({
@@ -80,6 +104,42 @@ export const updateProfile = asyncHandler(async (req, res) => {
   res.status(200).json({
     success: true,
     data: { user },
+    requestId: req.requestId
+  });
+});
+
+export const forgotPassword = asyncHandler(async (req, res) => {
+  const result = await requestPasswordResetOtp(req.body, {
+    ipAddress: req.ip,
+    requestId: req.requestId
+  });
+  res.status(200).json({
+    success: true,
+    data: result,
+    requestId: req.requestId
+  });
+});
+
+export const verifyResetOtp = asyncHandler(async (req, res) => {
+  const result = await verifyPasswordResetOtp(req.body, {
+    ipAddress: req.ip,
+    requestId: req.requestId
+  });
+  res.status(200).json({
+    success: true,
+    data: result,
+    requestId: req.requestId
+  });
+});
+
+export const resetPassword = asyncHandler(async (req, res) => {
+  const result = await completePasswordReset(req.body, {
+    ipAddress: req.ip,
+    requestId: req.requestId
+  });
+  res.status(200).json({
+    success: true,
+    data: result,
     requestId: req.requestId
   });
 });

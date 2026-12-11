@@ -31,8 +31,8 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
         rows={rows}
         aria-invalid={Boolean(error)}
         aria-describedby={error ? errorId : hint ? hintId : undefined}
-        className={`w-full rounded-lg border bg-surface-muted/90 px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-subtle focus-ring ${
-          error ? 'border-rose-400' : 'border-border hover:border-cinema-gold/50'
+        className={`w-full rounded-lg border bg-white px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-subtle focus-ring ${
+          error ? 'border-rose-500' : 'border-border hover:border-brand-600/60'
         } ${className}`}
         {...rest}
       />
@@ -42,7 +42,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
         </p>
       )}
       {error && (
-        <p id={errorId} role="alert" className="text-xs font-medium text-rose-300">
+        <p id={errorId} role="alert" className="text-xs font-medium text-rose-600">
           {error}
         </p>
       )}

@@ -79,14 +79,20 @@ async function main() {
   };
 
   try {
-    console.log(`Starting isolated mongod on port ${mongoPort}...`);
-    const mongod = spawn(
-      'mongod',
-      ['--dbpath', dbPath, '--port', String(mongoPort), '--bind_ip', '127.0.0.1', '--quiet'],
-      { stdio: 'ignore' }
-    );
-    procs.push(mongod);
-    await waitForPort(mongoPort);
+    let mongoUri = process.env.E2E_MONGODB_URI;
+    if (!mongoUri) {
+      console.log(`Starting isolated mongod on port ${mongoPort}...`);
+      const mongod = spawn(
+        'mongod',
+        ['--dbpath', dbPath, '--port', String(mongoPort), '--bind_ip', '127.0.0.1', '--quiet'],
+        { stdio: 'ignore' }
+      );
+      procs.push(mongod);
+      await waitForPort(mongoPort);
+      mongoUri = `mongodb://127.0.0.1:${mongoPort}/reclaim_e2e`;
+    } else {
+      console.log('Using external E2E_MONGODB_URI for Playwright runner...');
+    }
 
     console.log(`Starting RECLAIM API server on port ${apiPort}...`);
     const apiProc = spawn(
@@ -98,7 +104,7 @@ async function main() {
           NODE_ENV: 'test',
           PORT: String(apiPort),
           HOST: '127.0.0.1',
-          MONGODB_URI: `mongodb://127.0.0.1:${mongoPort}/reclaim_e2e`,
+          MONGODB_URI: mongoUri,
           CLIENT_ORIGIN: `http://127.0.0.1:${webPort}`,
           UPLOAD_DIR: uploadDir,
           COOKIE_SECURE: 'false',
@@ -128,7 +134,7 @@ async function main() {
     await Promise.allSettled([
       fetch(`http://127.0.0.1:${webPort}/src/main.tsx`),
       fetch(`http://127.0.0.1:${webPort}/src/pages/RegisterPage.tsx`),
-      fetch(`http://127.0.0.1:${webPort}/src/pages/AnatomyOfRecoveryPage.tsx`)
+      fetch(`http://127.0.0.1:${webPort}/src/pages/ExplorePage.tsx`)
     ]);
     await new Promise((r) => setTimeout(r, 1200));
 

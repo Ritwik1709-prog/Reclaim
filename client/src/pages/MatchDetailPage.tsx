@@ -196,7 +196,7 @@ export default function MatchDetailPage() {
           <div className="grid gap-6 md:grid-cols-2">
             {match.reasons.length > 0 && (
               <Card>
-                <h3 className="flex items-center gap-2 text-sm font-semibold text-emerald-300">
+                <h3 className="flex items-center gap-2 text-sm font-semibold text-emerald-700">
                   <CheckCircle2 className="h-4 w-4" />
                   Supporting Reasons
                 </h3>
@@ -209,7 +209,7 @@ export default function MatchDetailPage() {
             )}
             {match.warnings.length > 0 && (
               <Card>
-                <h3 className="flex items-center gap-2 text-sm font-semibold text-amber-200">
+                <h3 className="flex items-center gap-2 text-sm font-semibold text-amber-800">
                   <AlertTriangle className="h-4 w-4" />
                   Warnings &amp; Missing Data
                 </h3>

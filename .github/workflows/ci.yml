@@ -1,0 +1,68 @@
+name: RECLAIM CI Verification
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  verify:
+    name: Lint, Typecheck, Tests, Build & E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Start MongoDB 8 Replica Set
+        uses: supercharge/mongodb-github-action@1.12.0
+        with:
+          mongodb-version: '8.0'
+          mongodb-replica-set: rs0
+          mongodb-port: 27017
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run Unit & Component Tests
+        run: npm run test
+
+      - name: Run API & Hardening Integration Tests
+        env:
+          TEST_MONGODB_URI: mongodb://127.0.0.1:27017/reclaim_ci_test?replicaSet=rs0
+        run: npm run test:integration
+
+      - name: Production Build
+        run: npm run build
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright End-to-End Tests
+        env:
+          E2E_MONGODB_URI: mongodb://127.0.0.1:27017/reclaim_ci_e2e?replicaSet=rs0
+        run: npm run test:e2e
+
+      - name: Upload Playwright Failure Artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7

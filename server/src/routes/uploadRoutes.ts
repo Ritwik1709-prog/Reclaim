@@ -15,4 +15,5 @@ const upload = multer({
 export const uploadRouter = Router();
 
 uploadRouter.post('/images', requireAuth, upload.single('image'), uploadController.uploadImage);
+uploadRouter.get('/public/:fileId', uploadController.getPublicImage);
 uploadRouter.get('/private/:fileId', requireAuth, uploadController.getPrivateImage);

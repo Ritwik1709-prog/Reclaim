@@ -88,12 +88,12 @@ export default function AdminDisputesPage() {
                     {item.finder?.fullName}
                   </p>
                   {item.disputeReason && (
-                    <p className="mt-2 rounded border border-rose-500/35 bg-rose-950/60 px-3 py-1.5 text-xs text-rose-200">
+                    <p className="mt-2 rounded border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs text-rose-800">
                       <span className="font-semibold">Dispute Reason:</span> {item.disputeReason}
                     </p>
                   )}
                   {item.automatedCheck.inconsistencyFlags.length > 0 && (
-                    <p className="mt-2 text-xs text-amber-300">
+                    <p className="mt-2 text-xs font-medium text-amber-800">
                       Flags: {item.automatedCheck.inconsistencyFlags.join(', ')}
                     </p>
                   )}

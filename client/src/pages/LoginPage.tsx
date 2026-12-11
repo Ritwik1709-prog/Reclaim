@@ -4,6 +4,7 @@ import { useForm } from 'react-hook-form';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { z } from 'zod';
 import { useAuth } from '../app/AuthContext';
+import { ResetPasswordModal } from '../components/ResetPasswordModal';
 import { Alert } from '../components/ui/Alert';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
@@ -12,7 +13,14 @@ import { PublicLayout } from '../layouts/PublicLayout';
 import { authService } from '../services/authService';
 
 const loginSchema = z.object({
-  email: z.string().email('Please enter a valid email address'),
+  email: z
+    .string()
+    .trim()
+    .email('Please enter a valid email address')
+    .refine(
+      (val) => val.toLowerCase().endsWith('@atria.edu'),
+      'Email must be an official college email ending with @atria.edu'
+    ),
   password: z.string().min(1, 'Password is required')
 });
 
@@ -23,19 +31,26 @@ export default function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const [serverError, setServerError] = useState<string | null>(null);
+  const [resetSuccess, setResetSuccess] = useState<string | null>(null);
+  const [resetModalOpen, setResetModalOpen] = useState(false);
 
   const fromPath = (location.state as { from?: string } | null)?.from || '/dashboard';
 
   const {
     register,
     handleSubmit,
+    watch,
+    setValue,
     formState: { errors, isSubmitting }
   } = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema)
   });
 
+  const typedEmail = watch('email') ?? '';
+
   async function onSubmit(values: LoginFormValues) {
     setServerError(null);
+    setResetSuccess(null);
     try {
       const res = await authService.login(values);
       setUserInCache(res.user);
@@ -50,14 +65,20 @@ export default function LoginPage() {
   return (
     <PublicLayout>
       <div className="mx-auto max-w-md px-4 py-16 sm:px-6">
-        <Card className="border-cinema-gold/30 p-7">
+        <Card className="p-7">
           <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-brand-700">
             Campus Authentication
           </p>
-          <h1 className="mt-2 font-serif text-3xl font-medium text-ink">Sign in to RECLAIM</h1>
+          <h1 className="mt-2 font-display text-3xl font-bold text-ink">Sign in to RECLAIM</h1>
           <p className="mt-1 text-sm text-ink-muted">
             Access your reports, potential matches, and secure ownership claims.
           </p>
+
+          {resetSuccess && (
+            <Alert tone="success" className="mt-5">
+              {resetSuccess}
+            </Alert>
+          )}
 
           {serverError && (
             <Alert tone="error" className="mt-5">
@@ -67,9 +88,10 @@ export default function LoginPage() {
 
           <form onSubmit={handleSubmit(onSubmit)} className="mt-6 space-y-4" noValidate>
             <Input
-              label="Campus Email"
+              label="Student Official College Email"
               type="email"
               autoComplete="email"
+              placeholder="name@atria.edu"
               required
               error={errors.email?.message}
               {...register('email')}
@@ -82,6 +104,15 @@ export default function LoginPage() {
               error={errors.password?.message}
               {...register('password')}
             />
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setResetModalOpen(true)}
+                className="rounded text-xs font-semibold text-brand-700 hover:underline focus-ring"
+              >
+                Reset password?
+              </button>
+            </div>
             <Button type="submit" variant="primary" className="w-full" isLoading={isSubmitting}>
               Sign In
             </Button>
@@ -95,6 +126,21 @@ export default function LoginPage() {
           </p>
         </Card>
       </div>
+
+      <ResetPasswordModal
+        open={resetModalOpen}
+        initialEmail={typedEmail}
+        onClose={() => setResetModalOpen(false)}
+        onCompleted={(resetEmail) => {
+          setResetModalOpen(false);
+          setValue('email', resetEmail, { shouldValidate: true });
+          setValue('password', '');
+          setServerError(null);
+          setResetSuccess(
+            'Your password has been reset. Please sign in with your new password.'
+          );
+        }}
+      />
     </PublicLayout>
   );
 }

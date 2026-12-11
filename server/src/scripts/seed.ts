@@ -30,42 +30,46 @@ async function seed() {
   const [alice, bob, carol] = await UserModel.create([
     {
       fullName: 'Aarav Mehta',
-      email: 'aarav.student@campus.edu',
+      email: 'aarav.student@atria.edu',
       passwordHash: demoPasswordHash,
       role: 'user',
       affiliation: 'student',
       campusIdNumber: 'STU-2026-104',
       department: 'Computer Science',
+      phoneNumber: '+919876543210',
       status: 'active'
     },
     {
       fullName: 'Priya Nair',
-      email: 'priya.finder@campus.edu',
+      email: 'priya.finder@atria.edu',
       passwordHash: demoPasswordHash,
       role: 'user',
       affiliation: 'student',
       campusIdNumber: 'STU-2026-289',
       department: 'Electrical Engineering',
+      phoneNumber: '+919876543211',
       status: 'active'
     },
     {
       fullName: 'Dr. Rohan Kapoor',
-      email: 'rohan.faculty@campus.edu',
+      email: 'rohan.faculty@atria.edu',
       passwordHash: demoPasswordHash,
       role: 'user',
       affiliation: 'faculty',
       campusIdNumber: 'FAC-2026-019',
       department: 'Physics',
+      phoneNumber: '+919876543212',
       status: 'active'
     },
     {
       fullName: 'Campus Security Admin',
-      email: env.SEED_ADMIN_EMAIL ?? 'admin@reclaim.campus.edu',
+      email: env.SEED_ADMIN_EMAIL ?? 'admin@atria.edu',
       passwordHash: adminPasswordHash,
       role: 'admin',
       affiliation: 'security',
       campusIdNumber: 'SEC-001',
       department: 'Campus Security Office',
+      phoneNumber: '+919876543200',
       status: 'active'
     }
   ]);

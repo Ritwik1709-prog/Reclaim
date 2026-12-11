@@ -44,6 +44,27 @@ export interface AuditLogEntry {
   createdAt: string;
 }
 
+export interface IntegrityFinding {
+  category: string;
+  severity: 'critical' | 'warning';
+  count: number;
+  ids: string[];
+  remediationHint: string;
+}
+
+export interface IntegrityAuditReport {
+  checkedAt: string;
+  healthy: boolean;
+  totalIssues: number;
+  findings: IntegrityFinding[];
+}
+
+export interface OrphanCleanupResult {
+  scanned: number;
+  deleted: number;
+  failed: number;
+}
+
 export const adminService = {
   async overview() {
     return apiRequest<AdminOverview>('/admin/overview');
@@ -88,6 +109,19 @@ export const adminService = {
         body: JSON.stringify(payload)
       }
     );
+  },
+  async revokeUserSessions(id: string) {
+    return apiRequest<{ revokedCount: number }>(`/admin/users/${id}/revoke-sessions`, {
+      method: 'POST'
+    });
+  },
+  async getIntegrityAudit() {
+    return apiRequest<IntegrityAuditReport>('/admin/integrity');
+  },
+  async cleanupOrphanedUploads() {
+    return apiRequest<OrphanCleanupResult>('/admin/uploads/cleanup-orphans', {
+      method: 'POST'
+    });
   },
   async auditLogs(page = 1, limit = 30) {
     return apiRequest<PaginatedResponse<AuditLogEntry>>(

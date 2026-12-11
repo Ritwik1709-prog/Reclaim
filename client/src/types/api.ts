@@ -140,6 +140,9 @@ export interface ClaimRecord {
     promptId: string;
     question: string;
     matched: boolean;
+    matchType?: 'exact' | 'semantic' | 'fuzzy' | 'none';
+    confidence?: number;
+    submittedAnswer?: string;
   }>;
   supportingEvidence?: string;
   privateAttachment?: {
@@ -169,6 +172,9 @@ export interface RecoveryRecord {
   createdAt: string;
   viewerRole: 'claimant' | 'finder' | 'admin';
   confirmationCode?: string;
+  counterpartName?: string;
+  counterpartPhone?: string;
+  whatsappUrl?: string;
 }
 
 export interface NotificationItem {

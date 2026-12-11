@@ -4,6 +4,7 @@ export interface IVerificationPrompt {
   promptId: string;
   question: string;
   answerHash: string;
+  answerEncrypted?: IEncryptedField;
 }
 
 export interface IEncryptedField {
@@ -40,7 +41,8 @@ const verificationPromptSchema = new Schema<IVerificationPrompt>(
   {
     promptId: { type: String, required: true },
     question: { type: String, required: true, trim: true, minlength: 5, maxlength: 240 },
-    answerHash: { type: String, required: true }
+    answerHash: { type: String, required: true },
+    answerEncrypted: { type: encryptedFieldSchema }
   },
   { _id: false }
 );

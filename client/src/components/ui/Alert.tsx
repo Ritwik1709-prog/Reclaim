@@ -4,17 +4,17 @@ import type { ReactNode } from 'react';
 type AlertTone = 'info' | 'success' | 'warning' | 'error';
 
 const STYLES: Record<AlertTone, string> = {
-  info: 'border-cinema-gold/30 bg-brand-50 text-ink',
-  success: 'border-emerald-500/35 bg-emerald-950/75 text-emerald-100',
-  warning: 'border-amber-500/35 bg-amber-950/75 text-amber-100',
-  error: 'border-rose-500/40 bg-rose-950/80 text-rose-100'
+  info: 'border-brand-600/30 bg-brand-50 text-ink',
+  success: 'border-emerald-300 bg-emerald-50 text-emerald-950',
+  warning: 'border-amber-300 bg-amber-50 text-amber-950',
+  error: 'border-rose-300 bg-rose-50 text-rose-950'
 };
 
 const ICON_COLORS: Record<AlertTone, string> = {
   info: 'text-brand-700',
-  success: 'text-emerald-300',
-  warning: 'text-amber-300',
-  error: 'text-rose-300'
+  success: 'text-emerald-700',
+  warning: 'text-amber-700',
+  error: 'text-rose-700'
 };
 
 const ICONS: Record<AlertTone, typeof Info> = {

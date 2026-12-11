@@ -50,7 +50,7 @@ export async function startTestMongo(dbName = 'reclaim_test'): Promise<TestMongo
   if (process.env.TEST_MONGODB_URI) {
     return {
       uri: process.env.TEST_MONGODB_URI,
-      stop: async () => {}
+      stop: async () => { }
     };
   }
 

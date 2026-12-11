@@ -69,7 +69,7 @@ export default function AdminModerationPage() {
                   <h2 className="text-base font-semibold text-ink">{report.title}</h2>
                   <p className="mt-1 text-sm text-ink-muted">{report.description}</p>
                   {report.flagReason && (
-                    <p className="mt-2 rounded border border-amber-500/35 bg-amber-950/60 px-3 py-1.5 text-xs text-amber-200">
+                    <p className="mt-2 rounded border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-900">
                       <span className="font-semibold">Flag Reason:</span> {report.flagReason}
                     </p>
                   )}

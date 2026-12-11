@@ -93,7 +93,7 @@ export default function MyClaimsPage() {
                   </p>
                 )}
                 {claim.disputeReason && (
-                  <p className="rounded-md border border-rose-500/35 bg-rose-950/60 px-3 py-2 text-xs text-rose-200">
+                  <p className="rounded-md border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-800">
                     <span className="font-semibold">Dispute Note:</span> {claim.disputeReason}
                   </p>
                 )}

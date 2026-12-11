@@ -12,6 +12,7 @@ import {
   TooManyRequestsError
 } from '../utils/errors.js';
 import { recordAudit } from './auditService.js';
+import { buildWhatsAppDeepLink } from './contactNotificationService.js';
 import { createNotification } from './notificationService.js';
 
 export interface RecoveryDTO {
@@ -34,6 +35,9 @@ export interface RecoveryDTO {
   createdAt: Date;
   viewerRole: 'claimant' | 'finder' | 'admin';
   confirmationCode?: string;
+  counterpartName?: string;
+  counterpartPhone?: string;
+  whatsappUrl?: string;
 }
 
 function toRecoveryDTO(
@@ -45,10 +49,10 @@ function toRecoveryDTO(
     | { _id: mongoose.Types.ObjectId; title?: string };
   const claimantRef = record.claimantId as
     | mongoose.Types.ObjectId
-    | { _id: mongoose.Types.ObjectId; fullName?: string };
+    | { _id: mongoose.Types.ObjectId; fullName?: string; phoneNumber?: string };
   const finderRef = record.finderId as
     | mongoose.Types.ObjectId
-    | { _id: mongoose.Types.ObjectId; fullName?: string };
+    | { _id: mongoose.Types.ObjectId; fullName?: string; phoneNumber?: string };
 
   const dto: RecoveryDTO = {
     id: record._id.toString(),
@@ -89,11 +93,34 @@ function toRecoveryDTO(
     viewerRole
   };
 
-  // Only the verified claimant (or admin for support) can view the single-use code while pending
+  // Only the verified claimant can view the single-use code while pending
   if (viewerRole === 'claimant' && record.status === 'pending' && record.codeEncrypted) {
     dto.confirmationCode = decryptEvidence(
       record.codeEncrypted as IRecoveryRecord['codeEncrypted']
     );
+  }
+
+  // Only reveal counterpart contact phone & WhatsApp deep link to authorized finder/claimant during active pending handover
+  if (record.status === 'pending' && (viewerRole === 'claimant' || viewerRole === 'finder')) {
+    const counterpartRef = viewerRole === 'claimant' ? finderRef : claimantRef;
+    const counterpartName =
+      counterpartRef && typeof counterpartRef === 'object' && 'fullName' in counterpartRef
+        ? counterpartRef.fullName
+        : undefined;
+    const counterpartPhone =
+      counterpartRef && typeof counterpartRef === 'object' && 'phoneNumber' in counterpartRef
+        ? counterpartRef.phoneNumber
+        : undefined;
+
+    dto.counterpartName = counterpartName;
+    dto.counterpartPhone = counterpartPhone;
+    if (counterpartPhone) {
+      const prefill =
+        viewerRole === 'claimant'
+          ? `Hi ${counterpartName || 'there'}, I am the verified owner for "${dto.foundReportTitle || 'our RECLAIM item'}". Let's coordinate meetup at ${dto.collectionPoint || 'Campus Security Desk'}.`
+          : `Hi ${counterpartName || 'there'}, your RECLAIM ownership claim for "${dto.foundReportTitle || 'the found item'}" is approved! Let's coordinate meetup at ${dto.collectionPoint || 'Campus Security Desk'}.`;
+      dto.whatsappUrl = buildWhatsAppDeepLink(counterpartPhone, prefill);
+    }
   }
 
   return dto;
@@ -106,8 +133,8 @@ export async function listRecoveriesForUser(userId: string) {
   })
     .sort({ createdAt: -1 })
     .populate('foundReportId', 'title')
-    .populate('claimantId', 'fullName')
-    .populate('finderId', 'fullName')
+    .populate('claimantId', 'fullName phoneNumber')
+    .populate('finderId', 'fullName phoneNumber')
     .lean();
 
   return records.map((r) => {
@@ -123,8 +150,8 @@ export async function listRecoveriesForUser(userId: string) {
 export async function getRecoveryById(recoveryId: string, userId: string, userRole: string) {
   const record = await RecoveryRecordModel.findById(recoveryId)
     .populate('foundReportId', 'title')
-    .populate('claimantId', 'fullName')
-    .populate('finderId', 'fullName')
+    .populate('claimantId', 'fullName phoneNumber')
+    .populate('finderId', 'fullName phoneNumber')
     .lean();
 
   if (!record) {
@@ -248,9 +275,9 @@ export async function confirmHandover(
     ),
     record.lostReportId
       ? ReportModel.updateOne(
-          { _id: record.lostReportId, status: { $in: ['active', 'claim_pending', 'reserved'] } },
-          { $set: { status: 'recovered', recoveredAt: completedAt } }
-        )
+        { _id: record.lostReportId, status: { $in: ['active', 'claim_pending', 'reserved'] } },
+        { $set: { status: 'recovered', recoveredAt: completedAt } }
+      )
       : Promise.resolve(),
     // Reject any remaining open claims on the recovered item
     ClaimModel.updateMany(

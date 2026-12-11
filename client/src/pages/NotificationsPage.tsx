@@ -79,7 +79,7 @@ export default function NotificationsPage() {
                 className={`flex flex-col justify-between gap-3 sm:flex-row sm:items-center ${
                   n.isRead
                     ? 'bg-surface-elevated'
-                    : 'border-cinema-gold/45 bg-brand-50'
+                    : 'border-brand-600/35 bg-brand-50'
                 }`}
               >
                 <div className="space-y-1">
