@@ -41,6 +41,7 @@ export interface ContactDispatchResult {
 export function normalizePhoneDigits(phoneNumber?: string): string | undefined {
   if (!phoneNumber) return undefined;
   const digits = phoneNumber.replace(/\D/g, '');
+  if (digits.length === 10) return `91${digits}`;
   if (digits.length < 10 || digits.length > 15) return undefined;
   return digits;
 }

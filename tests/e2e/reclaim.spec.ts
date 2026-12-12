@@ -190,15 +190,14 @@ test.describe('RECLAIM End-to-End Recovery & Security Workflow', () => {
     await pageB.getByRole('button', { name: /confirm rejected/i }).click();
     await expect(pageB.getByText(/rejected/i).first()).toBeVisible();
 
-    // 11. User A submits correct ownership evidence -> all prompts verify & claim auto-approves
+    // 11. User A submits correct ownership evidence -> all prompts verify & claim auto-approves -> redirects to /recovery
     await pageA.goto(`/claims/new/${foundReportId}`);
     await pageA.getByLabel(/question 1/i).fill('Spacecraft');
     await pageA
       .getByLabel(/describe unique proof of ownership/i)
       .fill('Silver spacecraft sticker inside mesh pocket and green velcro tie.');
     await pageA.getByRole('button', { name: /submit claim for review/i }).click();
-    await expect(pageA).toHaveURL(/\/claims$/);
-    await expect(pageA.getByText(/approved/i).first()).toBeVisible();
+    await expect(pageA).toHaveURL(/\/recovery$/);
 
     // 12. User B verifies auto-approved incoming claim (1/1 matched)
     await pageB.goto('/claims/incoming');
@@ -209,7 +208,7 @@ test.describe('RECLAIM End-to-End Recovery & Security Workflow', () => {
     await pageA.goto('/recovery');
     await expect(pageA.getByText(/coordinate meetup/i)).toBeVisible();
     await expect(pageA.getByText('+919876543211')).toBeVisible();
-    await expect(pageA.getByRole('link', { name: /message on whatsapp/i })).toBeVisible();
+    await expect(pageA.getByRole('link', { name: /chat on whatsapp/i })).toBeVisible();
     const codeLocator = pageA.getByTestId('recovery-confirmation-code');
     await expect(codeLocator).toBeVisible();
     const confirmationCode = (await codeLocator.textContent())!.trim();

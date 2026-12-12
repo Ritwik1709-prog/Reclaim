@@ -172,6 +172,62 @@ function toClaimDTO(
   return base;
 }
 
+async function dispatchParticipantApprovalContacts(params: {
+  finderId: mongoose.Types.ObjectId;
+  claimantId: mongoose.Types.ObjectId;
+  reservedReport: {
+    _id: mongoose.Types.ObjectId;
+    title: string;
+    description: string;
+    custodyLocation?: string;
+    locationZone?: string;
+  };
+  recovery: {
+    _id: mongoose.Types.ObjectId;
+    collectionPoint?: string;
+    codeExpiresAt: Date;
+  };
+  rawCode: string;
+}): Promise<void> {
+  const participants = await UserModel.find({
+    _id: { $in: [params.finderId, params.claimantId] }
+  })
+    .select('fullName email phoneNumber')
+    .lean();
+  const finderDoc = participants.find((u) => u._id.toString() === params.finderId.toString());
+  const claimantDoc = participants.find((u) => u._id.toString() === params.claimantId.toString());
+
+  if (!finderDoc || !claimantDoc) return;
+
+  await contactNotificationService
+    .sendApprovalContactMessages({
+      foundReport: {
+        id: params.reservedReport._id.toString(),
+        title: params.reservedReport.title,
+        description: params.reservedReport.description,
+        custodyLocation: params.reservedReport.custodyLocation,
+        locationZone: params.reservedReport.locationZone
+      },
+      finder: {
+        fullName: finderDoc.fullName,
+        email: finderDoc.email,
+        phoneNumber: finderDoc.phoneNumber
+      },
+      claimant: {
+        fullName: claimantDoc.fullName,
+        email: claimantDoc.email,
+        phoneNumber: claimantDoc.phoneNumber
+      },
+      recovery: {
+        id: params.recovery._id.toString(),
+        collectionPoint: params.recovery.collectionPoint,
+        codeExpiresAt: params.recovery.codeExpiresAt,
+        confirmationCode: params.rawCode
+      }
+    })
+    .catch(() => {});
+}
+
 export async function submitClaim(
   claimantId: string,
   input: {
@@ -284,9 +340,14 @@ export async function submitClaim(
   }
 
   const attemptNumber = previousClaims.length + 1;
-  const allPromptsVerified = totalPrompts > 0 && matchedPrompts === totalPrompts;
+  const canAutoApprove =
+    totalPrompts >= 1 &&
+    matchedPrompts === totalPrompts &&
+    inconsistencyFlags.length === 0 &&
+    (foundReport.status === 'active' || foundReport.status === 'claim_pending') &&
+    !foundReport.activeClaimId;
 
-  if (allPromptsVerified) {
+  if (canAutoApprove) {
     const claimId = new mongoose.Types.ObjectId();
     const rawCode = generateRecoveryCode();
     const expiresAt = new Date(Date.now() + 72 * 60 * 60 * 1000);
@@ -296,7 +357,8 @@ export async function submitClaim(
       const reserved = await ReportModel.findOneAndUpdate(
         {
           _id: foundReport._id,
-          status: { $in: ['active', 'claim_pending'] }
+          status: { $in: ['active', 'claim_pending'] },
+          activeClaimId: null
         },
         {
           $set: {
@@ -316,7 +378,7 @@ export async function submitClaim(
 
       const collectionPoint = reserved.custodyLocation || 'Campus Security Desk';
       const handoverInstructions =
-        'Ownership verified automatically. Coordinate pickup with your counterpart and verify the single-use confirmation code in person.';
+        'Coordinate meetup via WhatsApp or at the Campus Security Desk and verify the single-use handover code upon physical receipt.';
 
       try {
         const claimDoc = new ClaimModel({
@@ -327,7 +389,7 @@ export async function submitClaim(
           claimantId: new mongoose.Types.ObjectId(claimantId),
           finderId: foundReport.reporterId,
           status: 'approved',
-          reviewNote: 'Automatically approved: all confidential verification prompts matched.',
+          reviewNote: 'Auto-approved: all confidential verification prompts verified.',
           reviewedAt: now,
           promptResponses,
           automatedCheck: {
@@ -405,45 +467,13 @@ export async function submitClaim(
       requestId
     });
 
-    const participants = await UserModel.find({
-      _id: { $in: [foundReport.reporterId, new mongoose.Types.ObjectId(claimantId)] }
-    })
-      .select('fullName email phoneNumber')
-      .lean();
-    const finderDoc = participants.find(
-      (u) => u._id.toString() === foundReport.reporterId.toString()
-    );
-    const claimantDoc = participants.find((u) => u._id.toString() === claimantId);
-
-    if (finderDoc && claimantDoc) {
-      await contactNotificationService
-        .sendApprovalContactMessages({
-          foundReport: {
-            id: reservedReport._id.toString(),
-            title: reservedReport.title,
-            description: reservedReport.description,
-            custodyLocation: reservedReport.custodyLocation,
-            locationZone: reservedReport.locationZone
-          },
-          finder: {
-            fullName: finderDoc.fullName,
-            email: finderDoc.email,
-            phoneNumber: finderDoc.phoneNumber
-          },
-          claimant: {
-            fullName: claimantDoc.fullName,
-            email: claimantDoc.email,
-            phoneNumber: claimantDoc.phoneNumber
-          },
-          recovery: {
-            id: recovery._id.toString(),
-            collectionPoint: recovery.collectionPoint,
-            codeExpiresAt: recovery.codeExpiresAt,
-            confirmationCode: rawCode
-          }
-        })
-        .catch(() => {});
-    }
+    await dispatchParticipantApprovalContacts({
+      finderId: foundReport.reporterId,
+      claimantId: new mongoose.Types.ObjectId(claimantId),
+      reservedReport,
+      recovery,
+      rawCode
+    });
 
     return toClaimDTO(claim, 'claimant');
   }
@@ -722,43 +752,13 @@ export async function reviewClaim(
       requestId
     });
 
-    const participants = await UserModel.find({
-      _id: { $in: [claim.finderId, claim.claimantId] }
-    })
-      .select('fullName email phoneNumber')
-      .lean();
-    const finderDoc = participants.find((u) => u._id.toString() === claim.finderId.toString());
-    const claimantDoc = participants.find((u) => u._id.toString() === claim.claimantId.toString());
-
-    if (finderDoc && claimantDoc) {
-      await contactNotificationService
-        .sendApprovalContactMessages({
-          foundReport: {
-            id: reservedReport._id.toString(),
-            title: reservedReport.title,
-            description: reservedReport.description,
-            custodyLocation: reservedReport.custodyLocation,
-            locationZone: reservedReport.locationZone
-          },
-          finder: {
-            fullName: finderDoc.fullName,
-            email: finderDoc.email,
-            phoneNumber: finderDoc.phoneNumber
-          },
-          claimant: {
-            fullName: claimantDoc.fullName,
-            email: claimantDoc.email,
-            phoneNumber: claimantDoc.phoneNumber
-          },
-          recovery: {
-            id: recovery._id.toString(),
-            collectionPoint: recovery.collectionPoint,
-            codeExpiresAt: recovery.codeExpiresAt,
-            confirmationCode: rawCode
-          }
-        })
-        .catch(() => {});
-    }
+    await dispatchParticipantApprovalContacts({
+      finderId: claim.finderId,
+      claimantId: claim.claimantId,
+      reservedReport,
+      recovery,
+      rawCode
+    });
 
     return {
       claim: toClaimDTO(claim, isAdmin ? 'admin' : 'finder'),

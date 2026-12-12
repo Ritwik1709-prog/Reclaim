@@ -423,7 +423,23 @@ describe('RECLAIM API Integration Suite', () => {
     });
     expect(rejectRes.status).toBe(200);
 
-    // Alice submits valid claim with extra filler phrasing -> semantic matcher matches 1/1 -> AUTO-APPROVED!
+    // Repeat attempt by previously rejected Charlie raises MULTIPLE_CLAIM_ATTEMPTS -> stays submitted (no auto-approve)
+    const retryCharlie = await agentC.post('/api/v1/claims').send({
+      foundReportId,
+      answers: [{ promptId, answer: 'Spacecraft' }],
+      supportingEvidence: 'Retrying after guessing the sticker.'
+    });
+    expect(retryCharlie.status).toBe(201);
+    expect(retryCharlie.body.data.claim.status).toBe('submitted');
+    expect(contactSpy).not.toHaveBeenCalled();
+
+    const rejectRetry = await agentB.post(`/api/v1/claims/${retryCharlie.body.data.claim.id}/review`).send({
+      decision: 'rejected',
+      reviewNote: 'Repeated guess rejected.'
+    });
+    expect(rejectRetry.status).toBe(200);
+
+    // Alice submits valid first claim with extra filler phrasing -> semantic matcher matches 1/1 -> AUTO-APPROVED!
     const validClaim = await agentA.post('/api/v1/claims').send({
       foundReportId,
       lostReportId,

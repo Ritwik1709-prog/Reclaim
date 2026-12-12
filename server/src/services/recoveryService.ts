@@ -14,6 +14,7 @@ import {
 import { recordAudit } from './auditService.js';
 import { buildWhatsAppDeepLink } from './contactNotificationService.js';
 import { createNotification } from './notificationService.js';
+import { runInTransaction } from '../utils/transaction.js';
 
 export interface RecoveryDTO {
   id: string;
@@ -100,8 +101,11 @@ function toRecoveryDTO(
     );
   }
 
-  // Only reveal counterpart contact phone & WhatsApp deep link to authorized finder/claimant during active pending handover
-  if (record.status === 'pending' && (viewerRole === 'claimant' || viewerRole === 'finder')) {
+  // Only reveal counterpart contact details to authorized finder/claimant on pending/completed RecoveryRecords
+  if (
+    (record.status === 'pending' || record.status === 'completed') &&
+    (viewerRole === 'claimant' || viewerRole === 'finder')
+  ) {
     const counterpartRef = viewerRole === 'claimant' ? finderRef : claimantRef;
     const counterpartName =
       counterpartRef && typeof counterpartRef === 'object' && 'fullName' in counterpartRef
@@ -114,7 +118,7 @@ function toRecoveryDTO(
 
     dto.counterpartName = counterpartName;
     dto.counterpartPhone = counterpartPhone;
-    if (counterpartPhone) {
+    if (record.status === 'pending' && counterpartPhone) {
       const prefill =
         viewerRole === 'claimant'
           ? `Hi ${counterpartName || 'there'}, I am the verified owner for "${dto.foundReportTitle || 'our RECLAIM item'}". Let's coordinate meetup at ${dto.collectionPoint || 'Campus Security Desk'}.`
@@ -246,56 +250,64 @@ export async function confirmHandover(
     throw new BadRequestError('Invalid recovery confirmation code', 'INVALID_RECOVERY_CODE');
   }
 
-  // Atomic single-use completion guard prevents double completion under concurrency
+  // Transactional atomic completion guard prevents double completion and partial state updates
   const completedAt = new Date();
-  const completedRecord = await RecoveryRecordModel.findOneAndUpdate(
-    { _id: record._id, status: 'pending' },
-    {
-      $set: {
-        status: 'completed',
-        confirmedByUserId: new mongoose.Types.ObjectId(actorId),
-        completedAt
-      }
-    },
-    { new: true }
-  );
-
-  if (!completedRecord) {
-    throw new ConflictError('This recovery has already been completed', 'RECOVERY_ALREADY_COMPLETED');
-  }
-
-  await Promise.all([
-    ClaimModel.updateOne(
-      { _id: record.claimId },
-      { $set: { status: 'completed', completedAt } }
-    ),
-    ReportModel.updateOne(
-      { _id: record.foundReportId },
-      { $set: { status: 'recovered', recoveredAt: completedAt } }
-    ),
-    record.lostReportId
-      ? ReportModel.updateOne(
-        { _id: record.lostReportId, status: { $in: ['active', 'claim_pending', 'reserved'] } },
-        { $set: { status: 'recovered', recoveredAt: completedAt } }
-      )
-      : Promise.resolve(),
-    // Reject any remaining open claims on the recovered item
-    ClaimModel.updateMany(
-      {
-        foundReportId: record.foundReportId,
-        _id: { $ne: record.claimId },
-        status: { $in: ['submitted', 'under_review', 'disputed'] }
-      },
+  const completedRecord = await runInTransaction(async (session) => {
+    const completed = await RecoveryRecordModel.findOneAndUpdate(
+      { _id: record._id, status: 'pending' },
       {
         $set: {
-          status: 'rejected',
-          reviewNote: 'Item was recovered by verified owner.',
-          reviewedAt: completedAt
+          status: 'completed',
+          confirmedByUserId: new mongoose.Types.ObjectId(actorId),
+          completedAt
         }
-      }
-    ),
-    MatchModel.deleteMany({ foundReportId: record.foundReportId })
-  ]);
+      },
+      { new: true, session }
+    );
+
+    if (!completed) {
+      throw new ConflictError('This recovery has already been completed', 'RECOVERY_ALREADY_COMPLETED');
+    }
+
+    await Promise.all([
+      ClaimModel.updateOne(
+        { _id: record.claimId },
+        { $set: { status: 'completed', completedAt } },
+        { session }
+      ),
+      ReportModel.updateOne(
+        { _id: record.foundReportId },
+        { $set: { status: 'recovered', recoveredAt: completedAt } },
+        { session }
+      ),
+      record.lostReportId
+        ? ReportModel.updateOne(
+          { _id: record.lostReportId, status: { $in: ['active', 'claim_pending', 'reserved'] } },
+          { $set: { status: 'recovered', recoveredAt: completedAt } },
+          { session }
+        )
+        : Promise.resolve(),
+      // Reject any remaining open claims on the recovered item
+      ClaimModel.updateMany(
+        {
+          foundReportId: record.foundReportId,
+          _id: { $ne: record.claimId },
+          status: { $in: ['submitted', 'under_review', 'disputed'] }
+        },
+        {
+          $set: {
+            status: 'rejected',
+            reviewNote: 'Item was recovered by verified owner.',
+            reviewedAt: completedAt
+          }
+        },
+        { session }
+      ),
+      MatchModel.deleteMany({ foundReportId: record.foundReportId }, { session })
+    ]);
+
+    return completed;
+  });
 
   await Promise.all([
     createNotification({

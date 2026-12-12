@@ -64,7 +64,7 @@ export default function ClaimSubmitPage() {
         answer: answers[p.promptId] || ''
       }));
 
-      await claimService.submit({
+      const res = await claimService.submit({
         foundReportId: report.id,
         lostReportId,
         matchId,
@@ -81,6 +81,11 @@ export default function ClaimSubmitPage() {
 
       await queryClient.invalidateQueries({ queryKey: ['claims'] });
       await queryClient.invalidateQueries({ queryKey: ['reports'] });
+      if (res.claim.status === 'approved') {
+        await queryClient.invalidateQueries({ queryKey: ['recoveries'] });
+        navigate('/recovery');
+        return;
+      }
       navigate('/claims');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to submit ownership claim');

@@ -9,6 +9,7 @@ import { ImageUploader } from '../src/components/ImageUploader';
 import { ReportCard } from '../src/components/ReportCard';
 import { EmptyState } from '../src/components/ui/Card';
 import AdminDashboardPage from '../src/pages/AdminDashboardPage';
+import ClaimSubmitPage from '../src/pages/ClaimSubmitPage';
 import IncomingClaimsPage from '../src/pages/IncomingClaimsPage';
 import LandingPage from '../src/pages/LandingPage';
 import LoginPage from '../src/pages/LoginPage';
@@ -923,9 +924,113 @@ describe('RECLAIM React Component Tests', () => {
     expect(await screen.findByText(/coordinate meetup/i)).toBeInTheDocument();
     expect(screen.getByText(/finder: bob finder/i)).toBeInTheDocument();
     expect(screen.getByText('+919876543211')).toBeInTheDocument();
-    const waLink = screen.getByRole('link', { name: /message on whatsapp/i });
+    expect(screen.getByRole('button', { name: /copy code/i })).toBeInTheDocument();
+    const waLink = screen.getByRole('link', { name: /chat on whatsapp/i });
     expect(waLink).toHaveAttribute('href', 'https://wa.me/919876543211?text=Hi');
+    expect(waLink.getAttribute('href')).not.toContain('ABCD-2345');
     expect(waLink).toHaveAttribute('target', '_blank');
+    expect(waLink).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+
+  it('redirects directly to /recovery on auto-approved ClaimSubmitPage and formats 10-digit WhatsApp links on RecoveryPage', async () => {
+    vi.spyOn(notificationService, 'list').mockResolvedValue({
+      items: [],
+      unreadCount: 0,
+      pagination: { page: 1, limit: 1, total: 0, totalPages: 1 }
+    });
+    vi.spyOn(authService, 'me').mockResolvedValue({
+      user: {
+        id: 'u1',
+        fullName: 'Alice Owner',
+        email: 'alice@atria.edu',
+        role: 'user',
+        affiliation: 'student',
+        phoneNumber: '+919876543210',
+        status: 'active',
+        createdAt: '2026-10-01T00:00:00Z'
+      }
+    });
+    vi.spyOn(reportService, 'getDetail').mockResolvedValue({
+      report: {
+        id: 'r-found-1',
+        reporterId: 'u2',
+        reporterName: 'Bob Finder',
+        type: 'found',
+        category: 'electronics',
+        title: 'Sony Headphones',
+        description: 'Black over-ear headphones found near library.',
+        primaryColor: 'black',
+        locationZone: 'Main Library',
+        locationDetail: 'Desk 4',
+        incidentDate: '2026-12-01T10:00:00Z',
+        categoryAttributes: {},
+        status: 'active',
+        flaggedForReview: false,
+        verificationPromptsPublic: [
+          { promptId: 'p1', question: 'What sticker is inside?' }
+        ],
+        createdAt: '2026-12-01T10:00:00Z',
+        updatedAt: '2026-12-01T10:00:00Z'
+      }
+    });
+    vi.spyOn(claimService, 'submit').mockResolvedValue({
+      claim: {
+        id: 'c-auto-1',
+        foundReportId: 'r-found-1',
+        claimantId: 'u1',
+        finderId: 'u2',
+        status: 'approved',
+        attemptNumber: 1,
+        createdAt: '2026-12-01T11:00:00Z',
+        updatedAt: '2026-12-01T11:00:00Z'
+      }
+    });
+    vi.spyOn(recoveryService, 'list').mockResolvedValue({
+      items: [
+        {
+          id: 'rec-ten',
+          claimId: 'c-auto-1',
+          foundReportId: 'r-found-1',
+          foundReportTitle: 'Sony Headphones',
+          claimantId: 'u1',
+          finderId: 'u2',
+          status: 'pending',
+          handoverInstructions: 'Coordinate via WhatsApp.',
+          collectionPoint: 'Campus Security Desk',
+          codeExpiresAt: '2026-12-31T10:00:00Z',
+          failedAttempts: 0,
+          maxAttempts: 5,
+          createdAt: '2026-12-01T11:00:00Z',
+          viewerRole: 'claimant',
+          confirmationCode: 'WXYZ-9876',
+          counterpartName: 'Bob Finder',
+          counterpartPhone: '9876543211'
+        }
+      ]
+    });
+
+    const user = userEvent.setup();
+    render(
+      <TestWrapper initialEntries={['/claims/new/r-found-1']}>
+        <Routes>
+          <Route path="/claims/new/:foundReportId" element={<ClaimSubmitPage />} />
+          <Route path="/recovery" element={<RecoveryPage />} />
+        </Routes>
+      </TestWrapper>
+    );
+
+    await user.type(await screen.findByLabelText(/question 1/i), 'Spacecraft');
+    await user.type(
+      screen.getByLabelText(/describe unique proof of ownership/i),
+      'Has a silver spacecraft sticker inside the case.'
+    );
+    await user.click(screen.getByRole('button', { name: /submit claim for review/i }));
+
+    expect(await screen.findByTestId('recovery-confirmation-code')).toHaveTextContent('WXYZ-9876');
+    const waLink = screen.getByRole('link', { name: /chat on whatsapp/i });
+    const href = waLink.getAttribute('href') || '';
+    expect(href.startsWith('https://wa.me/919876543211?text=')).toBe(true);
+    expect(href).not.toContain('WXYZ-9876');
   });
 
   it('renders Groww-inspired LandingPage hero and accessible recovery feature switcher', async () => {
