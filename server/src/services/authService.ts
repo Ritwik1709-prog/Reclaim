@@ -20,7 +20,10 @@ import {
   UnauthorizedError
 } from '../utils/errors.js';
 import { recordAudit } from './auditService.js';
-import { contactNotificationService } from './contactNotificationService.js';
+import {
+  contactNotificationService,
+  isEmailDeliveryConfigured
+} from './contactNotificationService.js';
 
 export interface PublicUserDTO {
   id: string;
@@ -54,10 +57,10 @@ export function toUserDTO(user: IUser): PublicUserDTO {
   };
 }
 
-function assertSmtpConfigured(purposeMessage: string): void {
-  if ((!env.SMTP_USER || !env.SMTP_PASS) && env.NODE_ENV !== 'test') {
+function assertEmailConfigured(purposeMessage: string): void {
+  if (!isEmailDeliveryConfigured() && env.NODE_ENV !== 'test') {
     throw new AppError(
-      `${purposeMessage} is not configured on the server (missing SMTP_USER / SMTP_PASS).`,
+      `${purposeMessage} is not configured on the server (missing BREVO_API_KEY or SMTP_USER / SMTP_PASS).`,
       503,
       'EMAIL_SERVICE_NOT_CONFIGURED'
     );
@@ -78,7 +81,7 @@ export async function sendRegistrationOtp(
   const normalizedEmail = input.email.trim().toLowerCase();
   const expiresInMinutes = 10;
 
-  assertSmtpConfigured('Registration email verification');
+  assertEmailConfigured('Registration email verification');
 
   const existing = await UserModel.findOne({ email: normalizedEmail }).lean();
   if (existing) {
@@ -110,7 +113,7 @@ export async function sendRegistrationOtp(
   if (!sent) {
     await RegistrationOtpModel.deleteOne({ _id: otpDoc._id });
     throw new AppError(
-      'Registration email verification is not configured on the server (missing SMTP_USER / SMTP_PASS).',
+      'Registration email verification is not configured on the server (missing BREVO_API_KEY or SMTP_USER / SMTP_PASS).',
       503,
       'EMAIL_SERVICE_NOT_CONFIGURED'
     );
@@ -463,8 +466,8 @@ export async function requestPasswordResetOtp(
   const normalizedEmail = input.email.trim().toLowerCase();
   const expiresInMinutes = 10;
 
-  // Fail clearly when SMTP credentials are absent outside automated test mocks
-  assertSmtpConfigured('Password reset email delivery');
+  // Fail clearly when email delivery credentials are absent outside automated test mocks
+  assertEmailConfigured('Password reset email delivery');
 
   const user = await UserModel.findOne({ email: normalizedEmail });
   if (!user || user.status === 'suspended') {
@@ -510,7 +513,7 @@ export async function requestPasswordResetOtp(
   if (!sent) {
     await PasswordResetOtpModel.deleteOne({ _id: otpDoc._id });
     throw new AppError(
-      'Password reset email delivery is not configured on the server (missing SMTP_USER / SMTP_PASS).',
+      'Password reset email delivery is not configured on the server (missing BREVO_API_KEY or SMTP_USER / SMTP_PASS).',
       503,
       'EMAIL_SERVICE_NOT_CONFIGURED'
     );

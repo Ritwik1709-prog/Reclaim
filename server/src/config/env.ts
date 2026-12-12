@@ -10,6 +10,9 @@ const optionalBooleanString = z
   .optional()
   .transform((v) => (v === undefined ? undefined : v === 'true'));
 
+const emptyStringToUndefined = (val: unknown) =>
+  typeof val === 'string' && val.trim() === '' ? undefined : val;
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(5000),
@@ -43,6 +46,11 @@ const envSchema = z.object({
   S3_SECRET_ACCESS_KEY: z.string().trim().optional(),
   S3_PUBLIC_BASE_URL: z.string().trim().optional(),
   S3_FORCE_PATH_STYLE: optionalBooleanString,
+  BREVO_API_KEY: z.preprocess(emptyStringToUndefined, z.string().trim().min(1).optional()),
+  BREVO_SENDER_EMAIL: z.preprocess(
+    emptyStringToUndefined,
+    z.string().trim().email().optional()
+  ),
   SMTP_HOST: z.string().trim().default('smtp.gmail.com'),
   SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
   SMTP_USER: z.string().trim().optional(),

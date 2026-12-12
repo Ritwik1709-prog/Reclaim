@@ -129,11 +129,10 @@ export function composeApprovalContactPayloads(input: ApprovalContactNotificatio
       <hr />
       <p><strong>Claimant:</strong> ${escapeHtml(input.claimant.fullName)}</p>
       <p><strong>Contact Phone:</strong> ${escapeHtml(input.claimant.phoneNumber || 'Not provided')}</p>
-      ${
-        finderToClaimantLink
-          ? `<p><a href="${escapeHtml(finderToClaimantLink)}" style="display:inline-block;padding:10px 16px;background:#16a34a;color:#ffffff;text-decoration:none;border-radius:6px;">Message Claimant on WhatsApp</a></p>`
-          : ''
-      }
+      ${finderToClaimantLink
+      ? `<p><a href="${escapeHtml(finderToClaimantLink)}" style="display:inline-block;padding:10px 16px;background:#16a34a;color:#ffffff;text-decoration:none;border-radius:6px;">Message Claimant on WhatsApp</a></p>`
+      : ''
+    }
       <p><strong>Reminder:</strong> Ask the claimant for their single-use handover confirmation code when meeting and confirm the return in RECLAIM.</p>
     </div>
   `.trim();
@@ -151,11 +150,10 @@ export function composeApprovalContactPayloads(input: ApprovalContactNotificatio
       <hr />
       <p><strong>Finder:</strong> ${escapeHtml(input.finder.fullName)}</p>
       <p><strong>Contact Phone:</strong> ${escapeHtml(input.finder.phoneNumber || 'Not provided')}</p>
-      ${
-        claimantToFinderLink
-          ? `<p><a href="${escapeHtml(claimantToFinderLink)}" style="display:inline-block;padding:10px 16px;background:#16a34a;color:#ffffff;text-decoration:none;border-radius:6px;">Message Finder on WhatsApp</a></p>`
-          : ''
-      }
+      ${claimantToFinderLink
+      ? `<p><a href="${escapeHtml(claimantToFinderLink)}" style="display:inline-block;padding:10px 16px;background:#16a34a;color:#ffffff;text-decoration:none;border-radius:6px;">Message Finder on WhatsApp</a></p>`
+      : ''
+    }
       <p>Keep your confirmation code private until you meet in person to collect your item.</p>
     </div>
   `.trim();
@@ -201,6 +199,10 @@ async function sendWhatsAppCloudMessage(toDigits: string, body: string): Promise
   return true;
 }
 
+export function isEmailDeliveryConfigured(): boolean {
+  return Boolean(env.BREVO_API_KEY) || Boolean(env.SMTP_USER && env.SMTP_PASS);
+}
+
 function createEmailTransporter() {
   if (!env.SMTP_USER || !env.SMTP_PASS) {
     return null;
@@ -216,6 +218,70 @@ function createEmailTransporter() {
   });
 }
 
+async function sendViaBrevo(input: {
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+}): Promise<void> {
+  const apiKey = env.BREVO_API_KEY;
+  if (!apiKey) return;
+
+  const senderEmail = env.BREVO_SENDER_EMAIL || env.SMTP_USER;
+  if (!senderEmail) {
+    throw new Error('BREVO_SENDER_EMAIL is required when BREVO_API_KEY is set');
+  }
+
+  const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: {
+      accept: 'application/json',
+      'api-key': apiKey,
+      'content-type': 'application/json'
+    },
+    body: JSON.stringify({
+      sender: { name: 'RECLAIM', email: senderEmail },
+      to: [{ email: input.to }],
+      subject: input.subject,
+      htmlContent: input.html,
+      textContent: input.text
+    })
+  });
+
+  if (!response.ok) {
+    const errorBody = await response.text();
+    throw new Error(`Brevo API error (${response.status}): ${errorBody}`);
+  }
+}
+
+export async function dispatchTransactionalEmail(input: {
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+}): Promise<boolean> {
+  if (env.BREVO_API_KEY) {
+    await sendViaBrevo(input);
+    return true;
+  }
+
+  const transporter = createEmailTransporter();
+  if (!transporter) {
+    return false;
+  }
+
+  const from = env.SMTP_FROM || env.SMTP_USER;
+  await transporter.sendMail({
+    from,
+    to: input.to,
+    subject: input.subject,
+    text: input.text,
+    html: input.html
+  });
+
+  return true;
+}
+
 async function sendOtpEmail(input: {
   to: string;
   fullName: string;
@@ -226,33 +292,24 @@ async function sendOtpEmail(input: {
   introText: string;
   ignoreText: string;
 }): Promise<boolean> {
-  const transporter = createEmailTransporter();
-  if (!transporter) {
-    return false;
-  }
-
-  const from = env.SMTP_FROM || env.SMTP_USER;
   const safeName = escapeHtml(input.fullName);
   const safeOtp = escapeHtml(input.otp);
   const safeHeading = escapeHtml(input.heading);
   const safeIntro = escapeHtml(input.introText);
   const safeIgnore = escapeHtml(input.ignoreText);
 
-  await transporter.sendMail({
-    from,
-    to: input.to,
-    subject: input.subject,
-    text: [
-      `Hi ${input.fullName},`,
-      ``,
-      input.introText,
-      ``,
-      `OTP: ${input.otp}`,
-      ``,
-      `This OTP expires in ${input.expiresMinutes} minutes and can only be used once.`,
-      input.ignoreText
-    ].join('\n'),
-    html: `
+  const text = [
+    `Hi ${input.fullName},`,
+    ``,
+    input.introText,
+    ``,
+    `OTP: ${input.otp}`,
+    ``,
+    `This OTP expires in ${input.expiresMinutes} minutes and can only be used once.`,
+    input.ignoreText
+  ].join('\n');
+
+  const html = `
       <div style="font-family:Inter,Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;border:1px solid #e7e8e9;border-radius:14px;background:#ffffff;">
         <p style="margin:0 0 8px;font-size:12px;font-weight:700;letter-spacing:0.16em;text-transform:uppercase;color:#026d51;">RECLAIM SECURITY</p>
         <h2 style="margin:0 0 12px;font-size:20px;color:#12131a;">${safeHeading}</h2>
@@ -266,10 +323,14 @@ async function sendOtpEmail(input: {
           This code expires in ${input.expiresMinutes} minutes. ${safeIgnore}
         </p>
       </div>
-    `.trim()
-  });
+    `.trim();
 
-  return true;
+  return dispatchTransactionalEmail({
+    to: input.to,
+    subject: input.subject,
+    text,
+    html
+  });
 }
 
 export async function sendPasswordResetOtpEmail(input: {
@@ -312,26 +373,14 @@ export async function sendApprovalContactMessages(
   let emailSent = false;
   let whatsappSent = false;
 
-  // 1. Email dispatch via Nodemailer when SMTP credentials are configured
-  if (env.SMTP_USER && env.SMTP_PASS) {
+  // 1. Email dispatch via Brevo HTTPS API (when BREVO_API_KEY is set) or Nodemailer SMTP fallback
+  if (isEmailDeliveryConfigured()) {
     try {
-      const transporter = nodemailer.createTransport({
-        host: env.SMTP_HOST || 'smtp.gmail.com',
-        port: env.SMTP_PORT || 587,
-        secure: (env.SMTP_PORT || 587) === 465,
-        auth: {
-          user: env.SMTP_USER,
-          pass: env.SMTP_PASS
-        }
-      });
-
-      const from = env.SMTP_FROM || env.SMTP_USER;
-      const emailTasks: Promise<unknown>[] = [];
+      const emailTasks: Promise<boolean>[] = [];
 
       if (input.finder.email) {
         emailTasks.push(
-          transporter.sendMail({
-            from,
+          dispatchTransactionalEmail({
             to: input.finder.email,
             subject: `RECLAIM: Claim approved for "${input.foundReport.title}" — Coordinate handover`,
             text: payloads.finderText,
@@ -341,8 +390,7 @@ export async function sendApprovalContactMessages(
       }
       if (input.claimant.email) {
         emailTasks.push(
-          transporter.sendMail({
-            from,
+          dispatchTransactionalEmail({
             to: input.claimant.email,
             subject: `RECLAIM: Your ownership claim for "${input.foundReport.title}" was approved`,
             text: payloads.claimantText,
