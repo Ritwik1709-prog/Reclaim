@@ -13,14 +13,36 @@ import { PublicLayout } from '../layouts/PublicLayout';
 import { authService } from '../services/authService';
 
 const loginSchema = z.object({
-  email: z
+  identifier: z
     .string()
     .trim()
-    .email('Please enter a valid email address')
-    .refine(
-      (val) => val.toLowerCase().endsWith('@atria.edu'),
-      'Email must be an official college email ending with @atria.edu'
-    ),
+    .min(1, 'Official college email or Guard ID is required')
+    .superRefine((val, ctx) => {
+      if (val.includes('@')) {
+        const emailCheck = z.string().email('Please enter a valid email address').safeParse(val);
+        if (!emailCheck.success) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: emailCheck.error.issues[0]?.message || 'Please enter a valid email address'
+          });
+          return;
+        }
+        if (!val.toLowerCase().endsWith('@atria.edu')) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: 'Email must be an official college email ending with @atria.edu'
+          });
+        }
+        return;
+      }
+
+      if (!/^[A-Za-z0-9_-]{3,40}$/.test(val)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Enter an @atria.edu college email or a valid Guard ID (e.g. GRD-101)'
+        });
+      }
+    }),
   password: z.string().min(1, 'Password is required')
 });
 
@@ -46,13 +68,17 @@ export default function LoginPage() {
     resolver: zodResolver(loginSchema)
   });
 
-  const typedEmail = watch('email') ?? '';
+  const typedIdentifier = watch('identifier') ?? '';
+  const modalInitialEmail = typedIdentifier.includes('@') ? typedIdentifier : '';
 
   async function onSubmit(values: LoginFormValues) {
     setServerError(null);
     setResetSuccess(null);
     try {
-      const res = await authService.login(values);
+      const res = await authService.login({
+        identifier: values.identifier,
+        password: values.password
+      });
       setUserInCache(res.user);
       navigate(res.user.role === 'admin' && fromPath === '/dashboard' ? '/admin' : fromPath, {
         replace: true
@@ -88,13 +114,13 @@ export default function LoginPage() {
 
           <form onSubmit={handleSubmit(onSubmit)} className="mt-6 space-y-4" noValidate>
             <Input
-              label="Student Official College Email"
-              type="email"
-              autoComplete="email"
-              placeholder="name@atria.edu"
+              label="Official College Email or Guard ID"
+              type="text"
+              autoComplete="username"
+              placeholder="name@atria.edu or GRD-101"
               required
-              error={errors.email?.message}
-              {...register('email')}
+              error={errors.identifier?.message}
+              {...register('identifier')}
             />
             <Input
               label="Password"
@@ -129,11 +155,11 @@ export default function LoginPage() {
 
       <ResetPasswordModal
         open={resetModalOpen}
-        initialEmail={typedEmail}
+        initialEmail={modalInitialEmail}
         onClose={() => setResetModalOpen(false)}
         onCompleted={(resetEmail) => {
           setResetModalOpen(false);
-          setValue('email', resetEmail, { shouldValidate: true });
+          setValue('identifier', resetEmail, { shouldValidate: true });
           setValue('password', '');
           setServerError(null);
           setResetSuccess(

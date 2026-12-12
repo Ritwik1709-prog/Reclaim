@@ -1,13 +1,14 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../src/app.js';
 import { connectDatabase, disconnectDatabase } from '../../src/config/db.js';
 import { env } from '../../src/config/env.js';
 import { AuditLogModel } from '../../src/models/AuditLog.js';
 import { UploadedFileModel } from '../../src/models/UploadedFile.js';
 import { UserModel } from '../../src/models/User.js';
+import { contactNotificationService } from '../../src/services/contactNotificationService.js';
 import { hashPassword } from '../../src/utils/crypto.js';
 import { startTestMongo, type TestMongoInstance } from './mongoTestHarness.js';
 
@@ -30,9 +31,29 @@ describe('RECLAIM Phase 2 — Admin Integrity Audit & Orphan Upload Cleanup Inte
     userAgent = request.agent(app);
     adminAgent = request.agent(app);
 
+    let regOtp = '';
+    const otpSpy = vi
+      .spyOn(contactNotificationService, 'sendRegistrationOtpEmail')
+      .mockImplementation(async (input) => {
+        regOtp = input.otp;
+        return true;
+      });
+    const sendOtpRes = await request(app).post('/api/v1/auth/register/send-otp').send({
+      email: 'standard.phase2@atria.edu',
+      fullName: 'Standard Campus User'
+    });
+    expect(sendOtpRes.status).toBe(200);
+    const verifyOtpRes = await request(app).post('/api/v1/auth/register/verify-otp').send({
+      email: 'standard.phase2@atria.edu',
+      otp: regOtp
+    });
+    expect(verifyOtpRes.status).toBe(200);
+    otpSpy.mockRestore();
+
     const reg = await userAgent.post('/api/v1/auth/register').send({
       fullName: 'Standard Campus User',
       email: 'standard.phase2@atria.edu',
+      emailVerificationToken: verifyOtpRes.body.data.emailVerificationToken,
       password: 'Password!123',
       affiliation: 'student',
       phoneNumber: '+919876543299'

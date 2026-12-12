@@ -11,7 +11,8 @@ import {
 export interface IUser extends Document {
   _id: mongoose.Types.ObjectId;
   fullName: string;
-  email: string;
+  email?: string;
+  guardId?: string;
   passwordHash: string;
   role: UserRole;
   affiliation: UserAffiliation;
@@ -28,7 +29,16 @@ export interface IUser extends Document {
 const userSchema = new Schema<IUser>(
   {
     fullName: { type: String, required: true, trim: true, minlength: 2, maxlength: 100 },
-    email: { type: String, required: true, unique: true, lowercase: true, trim: true, maxlength: 160 },
+    email: {
+      type: String,
+      required: false,
+      unique: true,
+      sparse: true,
+      lowercase: true,
+      trim: true,
+      maxlength: 160
+    },
+    guardId: { type: String, trim: true, uppercase: true, maxlength: 40 },
     passwordHash: { type: String, required: true, select: false },
     role: { type: String, enum: USER_ROLES, default: 'user', required: true },
     affiliation: { type: String, enum: USER_AFFILIATIONS, default: 'student', required: true },
@@ -43,6 +53,7 @@ const userSchema = new Schema<IUser>(
 );
 
 userSchema.index({ role: 1, status: 1 });
+userSchema.index({ guardId: 1 }, { unique: true, sparse: true });
 
 export const UserModel: Model<IUser> =
   mongoose.models.User || mongoose.model<IUser>('User', userSchema);

@@ -20,7 +20,7 @@ async function resolveSession(req: Request): Promise<void> {
   if (!session) return;
 
   const user = await UserModel.findById(session.userId)
-    .select('_id email fullName role affiliation status')
+    .select('_id email guardId fullName role affiliation status')
     .lean();
 
   if (!user || user.status !== 'active') return;
@@ -29,6 +29,7 @@ async function resolveSession(req: Request): Promise<void> {
   req.authUser = {
     id: user._id.toString(),
     email: user.email,
+    guardId: user.guardId,
     fullName: user.fullName,
     role: user.role,
     affiliation: user.affiliation,

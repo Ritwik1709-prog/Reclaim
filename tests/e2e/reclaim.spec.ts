@@ -1,5 +1,51 @@
+import fs from 'node:fs/promises';
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+
+async function readOtpForEmail(email: string): Promise<string> {
+  const logPath = process.env.E2E_OTP_LOG_FILE;
+  if (!logPath) {
+    throw new Error('E2E_OTP_LOG_FILE is required for OTP verification in Playwright E2E');
+  }
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    try {
+      const raw = await fs.readFile(logPath, 'utf8');
+      const entries = JSON.parse(raw) as Array<{ to: string; otp: string }>;
+      const match = [...entries].reverse().find((item) => item.to.includes(email.toLowerCase()));
+      if (match) return match.otp;
+    } catch {
+      // retry
+    }
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error(`Timed out waiting for registration OTP sent to ${email}`);
+}
+
+async function registerStudentViaOtp(
+  page: Page,
+  student: { fullName: string; email: string; password: string; phoneNumber: string }
+) {
+  await page.goto('/register');
+  await page.getByLabel(/full name/i).fill(student.fullName);
+  await page.getByLabel(/student official college email/i).fill(student.email);
+
+  // Remaining fields must stay disabled until email OTP is verified
+  await expect(page.getByLabel(/phone \/ whatsapp number/i)).toBeDisabled();
+  await expect(page.getByLabel(/^new password/i)).toBeDisabled();
+
+  await page.getByRole('button', { name: /send otp/i }).click();
+  const otp = await readOtpForEmail(student.email);
+  await page.getByLabel(/email verification otp/i).fill(otp);
+  await page.getByRole('button', { name: /verify otp/i }).click();
+
+  await expect(page.getByLabel(/phone \/ whatsapp number/i)).toBeEnabled();
+  await page.getByLabel(/phone \/ whatsapp number/i).fill(student.phoneNumber);
+  await page.getByLabel(/^new password/i).fill(student.password);
+  await page.getByLabel(/^confirm password/i).fill(student.password);
+  await page.getByRole('button', { name: /create account/i }).click();
+  await expect(page).toHaveURL(/\/dashboard/);
+}
 
 const VALID_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
@@ -53,35 +99,14 @@ test.describe('RECLAIM End-to-End Recovery & Security Workflow', () => {
     }
     await pageA.setViewportSize({ width: 1280, height: 800 });
 
-    // 2. Register User A (Lost Owner)
-    await pageA.goto('/register');
-    await pageA.getByLabel(/full name/i).fill(USER_A.fullName);
-    await pageA.getByLabel(/student official college email/i).fill(USER_A.email);
-    await pageA.getByLabel(/phone \/ whatsapp number/i).fill('+919876543210');
-    await pageA.getByLabel(/^new password/i).fill(USER_A.password);
-    await pageA.getByLabel(/^confirm password/i).fill(USER_A.password);
-    await pageA.getByRole('button', { name: /create account/i }).click();
-    await expect(pageA).toHaveURL(/\/dashboard/);
+    // 2. Register User A (Lost Owner) via Email OTP verification gate
+    await registerStudentViaOtp(pageA, { ...USER_A, phoneNumber: '+919876543210' });
 
-    // 3. Register User B (Finder)
-    await pageB.goto('/register');
-    await pageB.getByLabel(/full name/i).fill(USER_B.fullName);
-    await pageB.getByLabel(/student official college email/i).fill(USER_B.email);
-    await pageB.getByLabel(/phone \/ whatsapp number/i).fill('+919876543211');
-    await pageB.getByLabel(/^new password/i).fill(USER_B.password);
-    await pageB.getByLabel(/^confirm password/i).fill(USER_B.password);
-    await pageB.getByRole('button', { name: /create account/i }).click();
-    await expect(pageB).toHaveURL(/\/dashboard/);
+    // 3. Register User B (Finder) via Email OTP verification gate
+    await registerStudentViaOtp(pageB, { ...USER_B, phoneNumber: '+919876543211' });
 
-    // 4. Register User C (Unrelated Intruder)
-    await pageC.goto('/register');
-    await pageC.getByLabel(/full name/i).fill(USER_C.fullName);
-    await pageC.getByLabel(/student official college email/i).fill(USER_C.email);
-    await pageC.getByLabel(/phone \/ whatsapp number/i).fill('+919876543212');
-    await pageC.getByLabel(/^new password/i).fill(USER_C.password);
-    await pageC.getByLabel(/^confirm password/i).fill(USER_C.password);
-    await pageC.getByRole('button', { name: /create account/i }).click();
-    await expect(pageC).toHaveURL(/\/dashboard/);
+    // 4. Register User C (Unrelated Intruder) via Email OTP verification gate
+    await registerStudentViaOtp(pageC, { ...USER_C, phoneNumber: '+919876543212' });
 
     // 5. User A submits a Lost Sony WH-1000XM5 Headphones report
     await pageA.goto('/reports/lost/new');

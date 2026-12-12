@@ -67,16 +67,51 @@ describe('RECLAIM API Integration Suite', () => {
     expect(typeof r.body.data.transactionsSupported).toBe('boolean');
   });
 
-  it('registers users, enforces @atria.edu email on register/login, prevents privilege escalation & duplicate email, requires phoneNumber, and handles auth lifecycle', async () => {
+  it('registers users with email OTP verification, enforces @atria.edu email, supports Guard ID for security, prevents privilege escalation & duplicate accounts, and handles auth lifecycle', async () => {
+    let capturedRegOtp = '';
+    const regOtpSpy = vi
+      .spyOn(contactNotificationService, 'sendRegistrationOtpEmail')
+      .mockImplementation(async (input) => {
+        capturedRegOtp = input.otp;
+        return true;
+      });
+
+    async function verifyCollegeEmail(email: string, fullName: string): Promise<string> {
+      const sendRes = await request(app).post('/api/v1/auth/register/send-otp').send({
+        email,
+        fullName
+      });
+      expect(sendRes.status).toBe(200);
+      expect(capturedRegOtp).toMatch(/^\d{6}$/);
+
+      const verifyRes = await request(app).post('/api/v1/auth/register/verify-otp').send({
+        email,
+        otp: capturedRegOtp
+      });
+      expect(verifyRes.status).toBe(200);
+      return verifyRes.body.data.emailVerificationToken as string;
+    }
+
     const nonCollegeReg = await request(app).post('/api/v1/auth/register').send({
       fullName: 'Personal Email User',
       email: 'student@gmail.com',
+      emailVerificationToken: 'dummy-token-1234567890',
       password: 'Password123',
       affiliation: 'student',
       phoneNumber: '+919876543210'
     });
     expect(nonCollegeReg.status).toBe(400);
     expect(nonCollegeReg.body.error.code).toBe('VALIDATION_ERROR');
+
+    // Student cannot register without verifying college email via OTP
+    const unverifiedStudent = await request(app).post('/api/v1/auth/register').send({
+      fullName: 'Unverified Student',
+      email: 'unverified@atria.edu',
+      password: 'Password123',
+      affiliation: 'student',
+      phoneNumber: '+919876543210'
+    });
+    expect(unverifiedStudent.status).toBe(400);
 
     const nonCollegeLogin = await request(app).post('/api/v1/auth/login').send({
       email: 'student@gmail.com',
@@ -85,9 +120,11 @@ describe('RECLAIM API Integration Suite', () => {
     expect(nonCollegeLogin.status).toBe(400);
     expect(nonCollegeLogin.body.error.code).toBe('VALIDATION_ERROR');
 
+    const tokenA = await verifyCollegeEmail('alice@atria.edu', 'Alice Owner');
     const missingPhone = await request(app).post('/api/v1/auth/register').send({
       fullName: 'No Phone User',
       email: 'nophone@atria.edu',
+      emailVerificationToken: tokenA,
       password: 'Password123',
       affiliation: 'student'
     });
@@ -97,6 +134,7 @@ describe('RECLAIM API Integration Suite', () => {
     const regA = await agentA.post('/api/v1/auth/register').send({
       fullName: 'Alice Owner',
       email: 'alice@atria.edu',
+      emailVerificationToken: tokenA,
       password: 'Password123',
       affiliation: 'student',
       phoneNumber: '+919876543210'
@@ -106,15 +144,12 @@ describe('RECLAIM API Integration Suite', () => {
     expect(regA.body.data.user.phoneNumber).toBe('+919876543210');
     expect(regA.body.data.user.passwordHash).toBeUndefined();
 
-    // Duplicate email rejected
-    const dup = await request(app).post('/api/v1/auth/register').send({
-      fullName: 'Alice Clone',
+    // Duplicate email rejected even at OTP step
+    const dupOtp = await request(app).post('/api/v1/auth/register/send-otp').send({
       email: 'alice@atria.edu',
-      password: 'Password123',
-      affiliation: 'student',
-      phoneNumber: '+919876543219'
+      fullName: 'Alice Clone'
     });
-    expect(dup.status).toBe(409);
+    expect(dupOtp.status).toBe(409);
 
     // Invalid password rejected with 401
     const badLogin = await request(app).post('/api/v1/auth/login').send({
@@ -123,24 +158,58 @@ describe('RECLAIM API Integration Suite', () => {
     });
     expect(badLogin.status).toBe(401);
 
-    // Register User B & User C
+    // Register User B & User C via email OTP
+    const tokenB = await verifyCollegeEmail('bob@atria.edu', 'Bob Finder');
     const regB = await agentB.post('/api/v1/auth/register').send({
       fullName: 'Bob Finder',
       email: 'bob@atria.edu',
+      emailVerificationToken: tokenB,
       password: 'Password123',
       affiliation: 'student',
       phoneNumber: '+919876543211'
     });
     expect(regB.status).toBe(201);
 
+    const tokenC = await verifyCollegeEmail('charlie@atria.edu', 'Charlie Intruder');
     const regC = await agentC.post('/api/v1/auth/register').send({
       fullName: 'Charlie Intruder',
       email: 'charlie@atria.edu',
+      emailVerificationToken: tokenC,
       password: 'Password123',
       affiliation: 'student',
       phoneNumber: '+919876543212'
     });
     expect(regC.status).toBe(201);
+
+    // Security guard registers with Guard ID instead of official college email
+    const guardReg = await request(app).post('/api/v1/auth/register').send({
+      fullName: 'Ramesh Security',
+      guardId: 'grd-404',
+      password: 'Password123',
+      affiliation: 'security',
+      phoneNumber: '+919876543215'
+    });
+    expect(guardReg.status).toBe(201);
+    expect(guardReg.body.data.user.guardId).toBe('GRD-404');
+    expect(guardReg.body.data.user.email).toBeUndefined();
+
+    // Duplicate Guard ID rejected
+    const dupGuard = await request(app).post('/api/v1/auth/register').send({
+      fullName: 'Another Guard',
+      guardId: 'GRD-404',
+      password: 'Password123',
+      affiliation: 'security',
+      phoneNumber: '+919876543216'
+    });
+    expect(dupGuard.status).toBe(409);
+
+    // Security guard logs in using Guard ID
+    const guardLogin = await request(app).post('/api/v1/auth/login').send({
+      identifier: 'grd-404',
+      password: 'Password123'
+    });
+    expect(guardLogin.status).toBe(200);
+    expect(guardLogin.body.data.user.guardId).toBe('GRD-404');
 
     // Logout and verify /auth/me fails until logged back in
     await agentA.post('/api/v1/auth/logout');
@@ -152,6 +221,8 @@ describe('RECLAIM API Integration Suite', () => {
       password: 'Password123'
     });
     expect(loginA.status).toBe(200);
+
+    regOtpSpy.mockRestore();
   });
 
   it('enforces RBAC so standard users cannot access admin endpoints', async () => {

@@ -83,9 +83,11 @@ describe('RECLAIM React Component Tests', () => {
     );
   });
 
-  it('validates LoginPage inputs and displays server error on failed auth', async () => {
+  it('validates LoginPage inputs and supports @atria.edu email or Guard ID login', async () => {
     vi.spyOn(authService, 'me').mockRejectedValue(new Error('Unauthorized'));
-    vi.spyOn(authService, 'login').mockRejectedValue(new Error('Invalid email or password'));
+    const loginSpy = vi
+      .spyOn(authService, 'login')
+      .mockRejectedValue(new Error('Invalid credentials or password'));
 
     const user = userEvent.setup();
     render(
@@ -95,18 +97,30 @@ describe('RECLAIM React Component Tests', () => {
     );
 
     await user.click(screen.getByRole('button', { name: /sign in/i }));
-    expect(await screen.findByText(/valid email address/i)).toBeInTheDocument();
+    expect(await screen.findByText(/official college email or guard id is required/i)).toBeInTheDocument();
 
-    await user.type(screen.getByLabelText(/student official college email/i), 'alice@gmail.com');
+    const identifierInput = screen.getByLabelText(/official college email or guard id/i);
+    await user.type(identifierInput, 'alice@gmail.com');
     await user.type(screen.getByLabelText(/^password/i), 'WrongPass1');
     await user.click(screen.getByRole('button', { name: /sign in/i }));
     expect(await screen.findByText(/ending with @atria\.edu/i)).toBeInTheDocument();
 
-    await user.clear(screen.getByLabelText(/student official college email/i));
-    await user.type(screen.getByLabelText(/student official college email/i), 'alice@atria.edu');
+    await user.clear(identifierInput);
+    await user.type(identifierInput, 'alice@atria.edu');
     await user.click(screen.getByRole('button', { name: /sign in/i }));
+    expect(await screen.findByText('Invalid credentials or password')).toBeInTheDocument();
+    expect(loginSpy).toHaveBeenCalledWith({
+      identifier: 'alice@atria.edu',
+      password: 'WrongPass1'
+    });
 
-    expect(await screen.findByText('Invalid email or password')).toBeInTheDocument();
+    await user.clear(identifierInput);
+    await user.type(identifierInput, 'GRD-101');
+    await user.click(screen.getByRole('button', { name: /sign in/i }));
+    expect(loginSpy).toHaveBeenCalledWith({
+      identifier: 'GRD-101',
+      password: 'WrongPass1'
+    });
   });
 
   it('supports Reset Password via email OTP -> verified New Password & Confirm Password modal with eye toggles on LoginPage', async () => {
@@ -714,9 +728,27 @@ describe('RECLAIM React Component Tests', () => {
     expect(createSpy).not.toHaveBeenCalled();
   });
 
-  it('requires @atria.edu email, matching confirm password with eye toggle, and valid phone on RegisterPage', async () => {
+  it('locks RegisterPage fields until @atria.edu email OTP is verified and validates passwords + phone', async () => {
     vi.spyOn(authService, 'me').mockRejectedValue(new Error('Unauthorized'));
-    const regSpy = vi.spyOn(authService, 'register');
+    const sendOtpSpy = vi.spyOn(authService, 'sendRegisterOtp').mockResolvedValue({
+      message: 'A 6-digit verification OTP has been sent to alice@atria.edu.',
+      expiresInMinutes: 10
+    });
+    const verifyOtpSpy = vi
+      .spyOn(authService, 'verifyRegisterOtp')
+      .mockResolvedValue({ emailVerificationToken: 'reg-verify-tok-1234567890' });
+    const regSpy = vi.spyOn(authService, 'register').mockResolvedValue({
+      user: {
+        id: 'u1',
+        fullName: 'Alice Owner',
+        email: 'alice@atria.edu',
+        role: 'user',
+        affiliation: 'student',
+        phoneNumber: '+919876543210',
+        status: 'active',
+        createdAt: '2026-10-01T00:00:00Z'
+      }
+    });
 
     const user = userEvent.setup();
     render(
@@ -725,32 +757,116 @@ describe('RECLAIM React Component Tests', () => {
       </TestWrapper>
     );
 
+    const phoneInput = screen.getByLabelText(/phone \/ whatsapp number/i);
     const newPasswordInput = screen.getByLabelText(/^new password/i);
     const confirmPasswordInput = screen.getByLabelText(/^confirm password/i);
+    const submitBtn = screen.getByRole('button', { name: /create account/i });
+
+    // Remaining fields stay locked until email OTP verification succeeds
+    expect(phoneInput).toBeDisabled();
+    expect(newPasswordInput).toBeDisabled();
+    expect(confirmPasswordInput).toBeDisabled();
+    expect(submitBtn).toBeDisabled();
+
+    await user.type(screen.getByLabelText(/full name/i), 'Alice Owner');
+    await user.type(screen.getByLabelText(/student official college email/i), 'alice@gmail.com');
+    await user.click(screen.getByRole('button', { name: /send otp/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/ending with @atria\.edu/i);
+    expect(sendOtpSpy).not.toHaveBeenCalled();
+
+    await user.clear(screen.getByLabelText(/student official college email/i));
+    await user.type(screen.getByLabelText(/student official college email/i), 'alice@atria.edu');
+    await user.click(screen.getByRole('button', { name: /send otp/i }));
+    expect(sendOtpSpy).toHaveBeenCalledWith({
+      email: 'alice@atria.edu',
+      fullName: 'Alice Owner'
+    });
+
+    const otpInput = await screen.findByLabelText(/email verification otp/i);
+    await user.type(otpInput, '482910');
+    await user.click(screen.getByRole('button', { name: /verify otp/i }));
+    expect(verifyOtpSpy).toHaveBeenCalledWith({ email: 'alice@atria.edu', otp: '482910' });
+
+    // Remaining fields unlock after OTP verification
+    expect(await screen.findByText(/official college email verified/i)).toBeInTheDocument();
+    expect(phoneInput).toBeEnabled();
+    expect(newPasswordInput).toBeEnabled();
+    expect(confirmPasswordInput).toBeEnabled();
+
     expect(newPasswordInput).toHaveAttribute('type', 'password');
     await user.click(screen.getByRole('button', { name: /show new password/i }));
     expect(newPasswordInput).toHaveAttribute('type', 'text');
 
-    await user.type(screen.getByLabelText(/full name/i), 'Alice Owner');
-    await user.type(screen.getByLabelText(/student official college email/i), 'alice@gmail.com');
-    await user.type(screen.getByLabelText(/phone \/ whatsapp number/i), '+919876543210');
+    await user.type(phoneInput, '+919876543210');
     await user.type(newPasswordInput, 'Password123');
     await user.type(confirmPasswordInput, 'Different123');
-    await user.click(screen.getByRole('button', { name: /create account/i }));
+    await user.click(submitBtn);
 
-    expect(await screen.findByText(/ending with @atria\.edu/i)).toBeInTheDocument();
     expect(await screen.findByText(/passwords do not match/i)).toBeInTheDocument();
     expect(regSpy).not.toHaveBeenCalled();
 
-    await user.clear(screen.getByLabelText(/student official college email/i));
-    await user.clear(screen.getByLabelText(/phone \/ whatsapp number/i));
     await user.clear(confirmPasswordInput);
-    await user.type(screen.getByLabelText(/student official college email/i), 'alice@atria.edu');
     await user.type(confirmPasswordInput, 'Password123');
+    await user.click(submitBtn);
+
+    expect(regSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fullName: 'Alice Owner',
+        email: 'alice@atria.edu',
+        emailVerificationToken: 'reg-verify-tok-1234567890',
+        affiliation: 'student',
+        phoneNumber: '+919876543210'
+      })
+    );
+  });
+
+  it('replaces official college email & campus ID with Guard ID for Campus Security on RegisterPage', async () => {
+    vi.spyOn(authService, 'me').mockRejectedValue(new Error('Unauthorized'));
+    const regSpy = vi.spyOn(authService, 'register').mockResolvedValue({
+      user: {
+        id: 'u-guard',
+        fullName: 'Ramesh Security',
+        guardId: 'GRD-204',
+        role: 'user',
+        affiliation: 'security',
+        phoneNumber: '+919876543299',
+        status: 'active',
+        createdAt: '2026-10-01T00:00:00Z'
+      }
+    });
+
+    const user = userEvent.setup();
+    render(
+      <TestWrapper initialEntries={['/register']}>
+        <RegisterPage />
+      </TestWrapper>
+    );
+
+    await user.type(screen.getByLabelText(/full name/i), 'Ramesh Security');
+    await user.selectOptions(screen.getByLabelText(/campus affiliation/i), 'security');
+
+    expect(screen.queryByLabelText(/student official college email/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/campus id/i)).not.toBeInTheDocument();
+
+    const guardIdInput = screen.getByLabelText(/guard id/i);
+    const phoneInput = screen.getByLabelText(/phone \/ whatsapp number/i);
+    expect(guardIdInput).toBeInTheDocument();
+    expect(phoneInput).toBeEnabled();
+
+    await user.type(guardIdInput, 'grd-204');
+    await user.type(phoneInput, '+919876543299');
+    await user.type(screen.getByLabelText(/^new password/i), 'GuardPass123');
+    await user.type(screen.getByLabelText(/^confirm password/i), 'GuardPass123');
     await user.click(screen.getByRole('button', { name: /create account/i }));
 
-    expect(await screen.findByText(/phone \/ whatsapp number is required/i)).toBeInTheDocument();
-    expect(regSpy).not.toHaveBeenCalled();
+    expect(regSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fullName: 'Ramesh Security',
+        guardId: 'GRD-204',
+        affiliation: 'security',
+        phoneNumber: '+919876543299'
+      })
+    );
   });
 
   it('displays Coordinate Meetup contact details and WhatsApp link on RecoveryPage', async () => {

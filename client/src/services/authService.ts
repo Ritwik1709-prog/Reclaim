@@ -5,15 +5,29 @@ export const authService = {
   async me() {
     return apiRequest<{ user: User }>('/auth/me');
   },
-  async login(payload: { email: string; password: string }) {
+  async login(payload: { identifier?: string; email?: string; password: string }) {
     return apiRequest<{ user: User }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+  async sendRegisterOtp(payload: { email: string; fullName?: string }) {
+    return apiRequest<{ message: string; expiresInMinutes: number }>('/auth/register/send-otp', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+  async verifyRegisterOtp(payload: { email: string; otp: string }) {
+    return apiRequest<{ emailVerificationToken: string }>('/auth/register/verify-otp', {
       method: 'POST',
       body: JSON.stringify(payload)
     });
   },
   async register(payload: {
     fullName: string;
-    email: string;
+    email?: string;
+    emailVerificationToken?: string;
+    guardId?: string;
     password: string;
     affiliation: Exclude<UserAffiliation, 'admin'>;
     campusIdNumber?: string;

@@ -194,7 +194,9 @@ export default function AdminDashboardPage() {
                 {usersQuery.data?.items.map((u) => (
                   <tr key={u.id}>
                     <td className="py-2.5 pr-4 font-medium text-ink">{u.fullName}</td>
-                    <td className="py-2.5 pr-4 text-xs text-ink-muted">{u.email}</td>
+                    <td className="py-2.5 pr-4 text-xs text-ink-muted">
+                      {u.email || (u.guardId ? `Guard ID: ${u.guardId}` : '—')}
+                    </td>
                     <td className="py-2.5 pr-4">
                       <Badge tone={u.role === 'admin' ? 'brand' : 'neutral'}>{u.role}</Badge>
                     </td>

@@ -2,7 +2,8 @@ import type { UserRole } from './domain.js';
 
 export interface AuthenticatedUser {
   id: string;
-  email: string;
+  email?: string;
+  guardId?: string;
   fullName: string;
   role: UserRole;
   affiliation: string;

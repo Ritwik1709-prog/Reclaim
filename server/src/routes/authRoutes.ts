@@ -8,12 +8,26 @@ import {
   loginSchema,
   registerSchema,
   resetPasswordSchema,
+  sendRegisterOtpSchema,
   updateProfileSchema,
+  verifyRegisterOtpSchema,
   verifyResetOtpSchema
 } from '../validators/authValidators.js';
 
 export const authRouter = Router();
 
+authRouter.post(
+  '/register/send-otp',
+  authRateLimiter,
+  validateBody(sendRegisterOtpSchema),
+  authController.sendRegisterOtp
+);
+authRouter.post(
+  '/register/verify-otp',
+  sensitiveActionRateLimiter,
+  validateBody(verifyRegisterOtpSchema),
+  authController.verifyRegisterOtp
+);
 authRouter.post('/register', authRateLimiter, validateBody(registerSchema), authController.register);
 authRouter.post('/login', authRateLimiter, validateBody(loginSchema), authController.login);
 authRouter.post(

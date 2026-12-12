@@ -84,7 +84,7 @@ export default function AdminDisputesPage() {
                     {item.foundReport?.title || 'Found Item'}
                   </h2>
                   <p className="text-xs text-ink-muted">
-                    Claimant: {item.claimant?.fullName} ({item.claimant?.email}) · Finder:{' '}
+                    Claimant: {item.claimant?.fullName} ({item.claimant?.email || item.claimant?.guardId || 'No email'}) · Finder:{' '}
                     {item.finder?.fullName}
                   </p>
                   {item.disputeReason && (

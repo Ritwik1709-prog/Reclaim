@@ -84,7 +84,9 @@ export default function ProfilePage() {
 
         <Card className="space-y-4">
           <div className="flex flex-wrap items-center gap-2 border-b border-border pb-4 text-xs">
-            <span className="font-medium text-ink">{user?.email}</span>
+            <span className="font-medium text-ink">
+              {user?.email || (user?.guardId ? `Guard ID: ${user.guardId}` : 'Account')}
+            </span>
             <Badge tone="brand">{user?.role.toUpperCase()}</Badge>
             <Badge tone="neutral">{user?.affiliation}</Badge>
           </div>
@@ -96,11 +98,15 @@ export default function ProfilePage() {
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
             />
-            <Input
-              label="Campus ID Number"
-              value={campusIdNumber}
-              onChange={(e) => setCampusIdNumber(e.target.value)}
-            />
+            {user?.affiliation === 'security' ? (
+              <Input label="Guard ID" value={user.guardId ?? ''} disabled />
+            ) : (
+              <Input
+                label="Campus ID Number"
+                value={campusIdNumber}
+                onChange={(e) => setCampusIdNumber(e.target.value)}
+              />
+            )}
             <Input
               label="Department"
               value={department}

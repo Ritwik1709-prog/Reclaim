@@ -55,6 +55,77 @@ async function waitForPort(port, timeoutMs = 15000) {
   throw new Error(`Timed out waiting for port ${port}`);
 }
 
+async function startLocalSmtpCaptureServer(otpLogPath) {
+  const records = [];
+  await fs.writeFile(otpLogPath, '[]', 'utf8');
+
+  const server = net.createServer((socket) => {
+    let buffer = '';
+    let inData = false;
+    let dataBuffer = '';
+
+    socket.write('220 localhost ESMTP RECLAIM-Test\r\n');
+    socket.on('data', (chunk) => {
+      buffer += chunk.toString('utf8');
+      if (inData) {
+        dataBuffer += buffer;
+        buffer = '';
+        const endIdx = dataBuffer.indexOf('\r\n.\r\n');
+        if (endIdx !== -1) {
+          const message = dataBuffer.slice(0, endIdx);
+          const toMatch = message.match(/^To:\s*([^\r\n]+)/im);
+          const otpMatch = message.match(/OTP:\s*(\d{6})/i);
+          if (toMatch && otpMatch) {
+            records.push({
+              to: toMatch[1].trim().toLowerCase(),
+              otp: otpMatch[1]
+            });
+            void fs.writeFile(otpLogPath, JSON.stringify(records), 'utf8');
+          }
+          inData = false;
+          dataBuffer = '';
+          socket.write('250 2.0.0 OK\r\n');
+        }
+        return;
+      }
+
+      const lines = buffer.split('\r\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        const upper = line.toUpperCase();
+        if (upper.startsWith('EHLO') || upper.startsWith('HELO')) {
+          socket.write('250-localhost\r\n250 AUTH PLAIN LOGIN\r\n');
+        } else if (upper.startsWith('AUTH')) {
+          socket.write('235 2.7.0 Authentication successful\r\n');
+        } else if (upper.startsWith('MAIL FROM') || upper.startsWith('RCPT TO')) {
+          socket.write('250 2.1.0 OK\r\n');
+        } else if (upper === 'DATA') {
+          inData = true;
+          dataBuffer = buffer;
+          buffer = '';
+          socket.write('354 End data with <CR><LF>.<CR><LF>\r\n');
+          break;
+        } else if (upper === 'QUIT') {
+          socket.write('221 2.0.0 Bye\r\n');
+          socket.end();
+        } else {
+          socket.write('250 OK\r\n');
+        }
+      }
+    });
+  });
+
+  const port = await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      resolve(typeof addr === 'object' && addr ? addr.port : 2525);
+    });
+  });
+
+  return { server, port };
+}
+
 async function main() {
   const mongoPort = await getFreePort();
   const apiPort = await getFreePort();
@@ -62,10 +133,17 @@ async function main() {
 
   const dbPath = await fs.mkdtemp(path.join(os.tmpdir(), 'reclaim-e2e-mongo-'));
   const uploadDir = await fs.mkdtemp(path.join(os.tmpdir(), 'reclaim-e2e-uploads-'));
+  const otpLogPath = path.join(os.tmpdir(), `reclaim-e2e-otps-${Date.now()}.json`);
+  const smtpCapture = await startLocalSmtpCaptureServer(otpLogPath);
 
   const procs = [];
 
   const cleanup = async () => {
+    try {
+      smtpCapture.server.close();
+    } catch {
+      // ignore
+    }
     for (const p of procs.reverse()) {
       try {
         p.kill('SIGTERM');
@@ -76,6 +154,7 @@ async function main() {
     await new Promise((r) => setTimeout(r, 500));
     await fs.rm(dbPath, { recursive: true, force: true });
     await fs.rm(uploadDir, { recursive: true, force: true });
+    await fs.rm(otpLogPath, { force: true });
   };
 
   try {
@@ -108,7 +187,12 @@ async function main() {
           CLIENT_ORIGIN: `http://127.0.0.1:${webPort}`,
           UPLOAD_DIR: uploadDir,
           COOKIE_SECURE: 'false',
-          COOKIE_SAME_SITE: 'lax'
+          COOKIE_SAME_SITE: 'lax',
+          SMTP_HOST: '127.0.0.1',
+          SMTP_PORT: String(smtpCapture.port),
+          SMTP_USER: 'e2e@reclaim.local',
+          SMTP_PASS: 'e2e-test-pass',
+          SMTP_FROM: 'e2e@reclaim.local'
         },
         stdio: 'inherit'
       }
@@ -146,7 +230,8 @@ async function main() {
         {
           env: {
             ...process.env,
-            E2E_BASE_URL: `http://127.0.0.1:${webPort}`
+            E2E_BASE_URL: `http://127.0.0.1:${webPort}`,
+            E2E_OTP_LOG_FILE: otpLogPath
           },
           stdio: 'inherit'
         }

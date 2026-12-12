@@ -216,11 +216,15 @@ function createEmailTransporter() {
   });
 }
 
-export async function sendPasswordResetOtpEmail(input: {
+async function sendOtpEmail(input: {
   to: string;
   fullName: string;
   otp: string;
   expiresMinutes: number;
+  subject: string;
+  heading: string;
+  introText: string;
+  ignoreText: string;
 }): Promise<boolean> {
   const transporter = createEmailTransporter();
   if (!transporter) {
@@ -230,39 +234,75 @@ export async function sendPasswordResetOtpEmail(input: {
   const from = env.SMTP_FROM || env.SMTP_USER;
   const safeName = escapeHtml(input.fullName);
   const safeOtp = escapeHtml(input.otp);
+  const safeHeading = escapeHtml(input.heading);
+  const safeIntro = escapeHtml(input.introText);
+  const safeIgnore = escapeHtml(input.ignoreText);
 
   await transporter.sendMail({
     from,
     to: input.to,
-    subject: 'RECLAIM: Your password reset OTP',
+    subject: input.subject,
     text: [
       `Hi ${input.fullName},`,
       ``,
-      `Use the following 6-digit OTP to reset your RECLAIM account password:`,
+      input.introText,
       ``,
       `OTP: ${input.otp}`,
       ``,
       `This OTP expires in ${input.expiresMinutes} minutes and can only be used once.`,
-      `If you did not request a password reset, you can safely ignore this email.`
+      input.ignoreText
     ].join('\n'),
     html: `
       <div style="font-family:Inter,Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;border:1px solid #e7e8e9;border-radius:14px;background:#ffffff;">
         <p style="margin:0 0 8px;font-size:12px;font-weight:700;letter-spacing:0.16em;text-transform:uppercase;color:#026d51;">RECLAIM SECURITY</p>
-        <h2 style="margin:0 0 12px;font-size:20px;color:#12131a;">Password reset verification</h2>
+        <h2 style="margin:0 0 12px;font-size:20px;color:#12131a;">${safeHeading}</h2>
         <p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:#44475b;">
-          Hi ${safeName}, enter the 6-digit OTP below in the RECLAIM reset password window to continue:
+          Hi ${safeName}, ${safeIntro}
         </p>
         <div style="margin:16px 0;padding:14px 18px;border-radius:10px;background:#ebf9f5;border:1px solid #8ee4cf;text-align:center;">
           <span style="font-family:'JetBrains Mono',monospace;font-size:26px;font-weight:700;letter-spacing:0.28em;color:#026d51;">${safeOtp}</span>
         </div>
         <p style="margin:16px 0 0;font-size:12px;line-height:1.5;color:#7c7e8c;">
-          This code expires in ${input.expiresMinutes} minutes. If you did not request this reset, please ignore this email.
+          This code expires in ${input.expiresMinutes} minutes. ${safeIgnore}
         </p>
       </div>
     `.trim()
   });
 
   return true;
+}
+
+export async function sendPasswordResetOtpEmail(input: {
+  to: string;
+  fullName: string;
+  otp: string;
+  expiresMinutes: number;
+}): Promise<boolean> {
+  return sendOtpEmail({
+    ...input,
+    subject: 'RECLAIM: Your password reset OTP',
+    heading: 'Password reset verification',
+    introText: 'enter the 6-digit OTP below in the RECLAIM reset password window to continue:',
+    ignoreText: 'If you did not request a password reset, you can safely ignore this email.'
+  });
+}
+
+export async function sendRegistrationOtpEmail(input: {
+  to: string;
+  fullName?: string;
+  otp: string;
+  expiresMinutes: number;
+}): Promise<boolean> {
+  return sendOtpEmail({
+    to: input.to,
+    fullName: input.fullName?.trim() || 'Campus Member',
+    otp: input.otp,
+    expiresMinutes: input.expiresMinutes,
+    subject: 'RECLAIM: Verify your official college email',
+    heading: 'Verify your college email',
+    introText: 'enter the 6-digit OTP below on the RECLAIM Create Account page to unlock registration:',
+    ignoreText: 'If you did not start creating a RECLAIM account, you can safely ignore this email.'
+  });
 }
 
 export async function sendApprovalContactMessages(
@@ -359,5 +399,6 @@ export async function sendApprovalContactMessages(
 
 export const contactNotificationService = {
   sendApprovalContactMessages,
-  sendPasswordResetOtpEmail
+  sendPasswordResetOtpEmail,
+  sendRegistrationOtpEmail
 };

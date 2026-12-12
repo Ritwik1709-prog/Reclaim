@@ -34,7 +34,8 @@ export type MatchLabel = 'strong' | 'possible' | 'weak';
 export interface User {
   id: string;
   fullName: string;
-  email: string;
+  email?: string;
+  guardId?: string;
   role: UserRole;
   affiliation: UserAffiliation;
   campusIdNumber?: string;

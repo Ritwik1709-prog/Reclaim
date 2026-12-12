@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { env } from '../config/env.js';
 import { PasswordResetOtpModel } from '../models/PasswordResetOtp.js';
+import { RegistrationOtpModel } from '../models/RegistrationOtp.js';
 import { SessionModel } from '../models/Session.js';
 import { UserModel, type IUser } from '../models/User.js';
 import {
@@ -24,7 +25,8 @@ import { contactNotificationService } from './contactNotificationService.js';
 export interface PublicUserDTO {
   id: string;
   fullName: string;
-  email: string;
+  email?: string;
+  guardId?: string;
   role: 'user' | 'admin';
   affiliation: string;
   campusIdNumber?: string;
@@ -40,6 +42,7 @@ export function toUserDTO(user: IUser): PublicUserDTO {
     id: user._id.toString(),
     fullName: user.fullName,
     email: user.email,
+    guardId: user.guardId,
     role: user.role,
     affiliation: user.affiliation,
     campusIdNumber: user.campusIdNumber,
@@ -51,10 +54,144 @@ export function toUserDTO(user: IUser): PublicUserDTO {
   };
 }
 
+function assertSmtpConfigured(purposeMessage: string): void {
+  if ((!env.SMTP_USER || !env.SMTP_PASS) && env.NODE_ENV !== 'test') {
+    throw new AppError(
+      `${purposeMessage} is not configured on the server (missing SMTP_USER / SMTP_PASS).`,
+      503,
+      'EMAIL_SERVICE_NOT_CONFIGURED'
+    );
+  }
+}
+
+function hmacScopedOtp(scope: 'pwd-reset' | 'reg-otp', email: string, otp: string): string {
+  return crypto
+    .createHmac('sha256', env.VERIFICATION_HMAC_SECRET)
+    .update(`${scope}:${email.trim().toLowerCase()}:${otp.trim()}`, 'utf8')
+    .digest('hex');
+}
+
+export async function sendRegistrationOtp(
+  input: { email: string; fullName?: string },
+  meta: { ipAddress?: string; requestId?: string }
+): Promise<{ message: string; expiresInMinutes: number }> {
+  const normalizedEmail = input.email.trim().toLowerCase();
+  const expiresInMinutes = 10;
+
+  assertSmtpConfigured('Registration email verification');
+
+  const existing = await UserModel.findOne({ email: normalizedEmail }).lean();
+  if (existing) {
+    throw new ConflictError('An account with this email already exists', 'EMAIL_IN_USE');
+  }
+
+  const otp = crypto.randomInt(100000, 1000000).toString();
+  const expiresAt = new Date(Date.now() + expiresInMinutes * 60 * 1000);
+
+  await RegistrationOtpModel.deleteMany({
+    email: normalizedEmail,
+    usedAt: { $exists: false }
+  });
+
+  const otpDoc = await RegistrationOtpModel.create({
+    email: normalizedEmail,
+    otpHmac: hmacScopedOtp('reg-otp', normalizedEmail, otp),
+    attempts: 0,
+    expiresAt
+  });
+
+  const sent = await contactNotificationService.sendRegistrationOtpEmail({
+    to: normalizedEmail,
+    fullName: input.fullName,
+    otp,
+    expiresMinutes: expiresInMinutes
+  });
+
+  if (!sent) {
+    await RegistrationOtpModel.deleteOne({ _id: otpDoc._id });
+    throw new AppError(
+      'Registration email verification is not configured on the server (missing SMTP_USER / SMTP_PASS).',
+      503,
+      'EMAIL_SERVICE_NOT_CONFIGURED'
+    );
+  }
+
+  await recordAudit({
+    action: 'user.register_otp_sent',
+    entityType: 'user',
+    outcome: 'success',
+    metadata: { emailDomain: normalizedEmail.split('@')[1] },
+    requestId: meta.requestId,
+    ipAddress: meta.ipAddress
+  });
+
+  return {
+    expiresInMinutes,
+    message: `A 6-digit verification OTP has been sent to ${normalizedEmail}.`
+  };
+}
+
+export async function verifyRegistrationOtp(
+  input: { email: string; otp: string },
+  meta: { ipAddress?: string; requestId?: string }
+): Promise<{ emailVerificationToken: string }> {
+  const normalizedEmail = input.email.trim().toLowerCase();
+  const otpDoc = await RegistrationOtpModel.findOne({
+    email: normalizedEmail,
+    usedAt: { $exists: false },
+    expiresAt: { $gt: new Date() }
+  }).sort({ createdAt: -1 });
+
+  if (!otpDoc) {
+    throw new BadRequestError('Invalid or expired verification OTP.', 'INVALID_REGISTER_OTP');
+  }
+
+  if (otpDoc.attempts >= 5) {
+    throw new TooManyRequestsError(
+      'Too many failed OTP attempts. Please request a new verification OTP.',
+      'OTP_ATTEMPTS_EXCEEDED'
+    );
+  }
+
+  const submittedHmac = hmacScopedOtp('reg-otp', normalizedEmail, input.otp);
+  if (!timingSafeHexEqual(otpDoc.otpHmac, submittedHmac)) {
+    await RegistrationOtpModel.updateOne(
+      { _id: otpDoc._id, attempts: { $lt: 5 } },
+      { $inc: { attempts: 1 } }
+    );
+    await recordAudit({
+      action: 'user.register_otp_failed',
+      entityType: 'user',
+      outcome: 'failure',
+      requestId: meta.requestId,
+      ipAddress: meta.ipAddress
+    });
+    throw new BadRequestError('Invalid or expired verification OTP.', 'INVALID_REGISTER_OTP');
+  }
+
+  const emailVerificationToken = generateOpaqueToken(32);
+  otpDoc.verificationTokenHash = sha256Hex(emailVerificationToken);
+  otpDoc.verifiedAt = new Date();
+  otpDoc.expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+  await otpDoc.save();
+
+  await recordAudit({
+    action: 'user.register_otp_verified',
+    entityType: 'user',
+    outcome: 'success',
+    requestId: meta.requestId,
+    ipAddress: meta.ipAddress
+  });
+
+  return { emailVerificationToken };
+}
+
 export async function registerUser(
   input: {
     fullName: string;
-    email: string;
+    email?: string;
+    emailVerificationToken?: string;
+    guardId?: string;
     password: string;
     affiliation: 'student' | 'faculty' | 'staff' | 'security';
     campusIdNumber?: string;
@@ -63,19 +200,68 @@ export async function registerUser(
   },
   meta: { userAgent?: string; ipAddress?: string; requestId?: string }
 ) {
-  const existing = await UserModel.findOne({ email: input.email.toLowerCase() }).lean();
-  if (existing) {
-    throw new ConflictError('An account with this email already exists', 'EMAIL_IN_USE');
+  const isSecurity = input.affiliation === 'security';
+  let normalizedEmail: string | undefined;
+  let normalizedGuardId: string | undefined;
+
+  if (isSecurity) {
+    normalizedGuardId = input.guardId?.trim().toUpperCase();
+    if (!normalizedGuardId) {
+      throw new BadRequestError('Guard ID is required for security guard accounts.', 'GUARD_ID_REQUIRED');
+    }
+    const existingGuard = await UserModel.findOne({ guardId: normalizedGuardId }).lean();
+    if (existingGuard) {
+      throw new ConflictError('An account with this Guard ID already exists', 'GUARD_ID_IN_USE');
+    }
+  } else {
+    normalizedEmail = input.email?.trim().toLowerCase();
+    if (!normalizedEmail) {
+      throw new BadRequestError('Official college email is required.', 'EMAIL_REQUIRED');
+    }
+
+    const existing = await UserModel.findOne({ email: normalizedEmail }).lean();
+    if (existing) {
+      throw new ConflictError('An account with this email already exists', 'EMAIL_IN_USE');
+    }
+
+    const token = input.emailVerificationToken?.trim();
+    if (!token) {
+      throw new BadRequestError(
+        'Please verify your official college email via OTP before creating an account.',
+        'EMAIL_NOT_VERIFIED'
+      );
+    }
+
+    const now = new Date();
+    const verifiedOtp = await RegistrationOtpModel.findOneAndUpdate(
+      {
+        email: normalizedEmail,
+        verificationTokenHash: sha256Hex(token),
+        verifiedAt: { $exists: true },
+        usedAt: { $exists: false },
+        expiresAt: { $gt: now }
+      },
+      { $set: { usedAt: now } },
+      { new: true }
+    );
+
+    if (!verifiedOtp) {
+      throw new BadRequestError(
+        'Your email verification OTP is invalid or has expired. Please verify your email again.',
+        'EMAIL_NOT_VERIFIED'
+      );
+    }
   }
 
   const passwordHash = await hashPassword(input.password);
   const user = await UserModel.create({
     fullName: input.fullName,
-    email: input.email.toLowerCase(),
+    ...(normalizedEmail ? { email: normalizedEmail } : {}),
+    ...(normalizedGuardId ? { guardId: normalizedGuardId } : {}),
     passwordHash,
     role: 'user', // Administrative privileges are never granted via public registration
     affiliation: input.affiliation,
-    campusIdNumber: input.campusIdNumber,
+    campusIdNumber: isSecurity ? undefined : input.campusIdNumber,
     department: input.department,
     phoneNumber: input.phoneNumber,
     status: 'active',
@@ -99,6 +285,7 @@ export async function registerUser(
     entityType: 'user',
     entityId: user._id.toString(),
     outcome: 'success',
+    metadata: { affiliation: user.affiliation },
     requestId: meta.requestId,
     ipAddress: meta.ipAddress
   });
@@ -107,12 +294,15 @@ export async function registerUser(
 }
 
 export async function loginUser(
-  input: { email: string; password: string },
+  input: { identifier?: string; email?: string; password: string },
   meta: { userAgent?: string; ipAddress?: string; requestId?: string }
 ) {
-  const user = await UserModel.findOne({ email: input.email.toLowerCase() }).select(
-    '+passwordHash'
-  );
+  const rawIdentifier = (input.identifier ?? input.email ?? '').trim();
+  const query = rawIdentifier.includes('@')
+    ? { email: rawIdentifier.toLowerCase() }
+    : { guardId: rawIdentifier.toUpperCase() };
+
+  const user = await UserModel.findOne(query).select('+passwordHash');
 
   // Generic error message prevents account enumeration
   if (!user) {
@@ -124,7 +314,7 @@ export async function loginUser(
       requestId: meta.requestId,
       ipAddress: meta.ipAddress
     });
-    throw new UnauthorizedError('Invalid email or password', 'INVALID_CREDENTIALS');
+    throw new UnauthorizedError('Invalid credentials or password', 'INVALID_CREDENTIALS');
   }
 
   const valid = await verifyPassword(input.password, user.passwordHash);
@@ -140,7 +330,7 @@ export async function loginUser(
       requestId: meta.requestId,
       ipAddress: meta.ipAddress
     });
-    throw new UnauthorizedError('Invalid email or password', 'INVALID_CREDENTIALS');
+    throw new UnauthorizedError('Invalid credentials or password', 'INVALID_CREDENTIALS');
   }
 
   if (user.status === 'suspended') {
@@ -256,19 +446,14 @@ export async function updateUserProfile(
   }
 
   if (updates.fullName !== undefined) user.fullName = updates.fullName;
-  if (updates.campusIdNumber !== undefined) user.campusIdNumber = updates.campusIdNumber;
+  if (updates.campusIdNumber !== undefined && user.affiliation !== 'security') {
+    user.campusIdNumber = updates.campusIdNumber;
+  }
   if (updates.department !== undefined) user.department = updates.department;
   if (updates.phoneNumber !== undefined) user.phoneNumber = updates.phoneNumber;
 
   await user.save();
   return toUserDTO(user);
-}
-
-function hmacPasswordResetOtp(email: string, otp: string): string {
-  return crypto
-    .createHmac('sha256', env.VERIFICATION_HMAC_SECRET)
-    .update(`pwd-reset:${email.trim().toLowerCase()}:${otp.trim()}`, 'utf8')
-    .digest('hex');
 }
 
 export async function requestPasswordResetOtp(
@@ -279,13 +464,7 @@ export async function requestPasswordResetOtp(
   const expiresInMinutes = 10;
 
   // Fail clearly when SMTP credentials are absent outside automated test mocks
-  if ((!env.SMTP_USER || !env.SMTP_PASS) && env.NODE_ENV !== 'test') {
-    throw new AppError(
-      'Password reset email delivery is not configured on the server (missing SMTP_USER / SMTP_PASS).',
-      503,
-      'EMAIL_SERVICE_NOT_CONFIGURED'
-    );
-  }
+  assertSmtpConfigured('Password reset email delivery');
 
   const user = await UserModel.findOne({ email: normalizedEmail });
   if (!user || user.status === 'suspended') {
@@ -316,7 +495,7 @@ export async function requestPasswordResetOtp(
   const otpDoc = await PasswordResetOtpModel.create({
     userId: user._id,
     email: normalizedEmail,
-    otpHmac: hmacPasswordResetOtp(normalizedEmail, otp),
+    otpHmac: hmacScopedOtp('pwd-reset', normalizedEmail, otp),
     attempts: 0,
     expiresAt
   });
@@ -377,7 +556,7 @@ export async function verifyPasswordResetOtp(
     );
   }
 
-  const submittedHmac = hmacPasswordResetOtp(normalizedEmail, input.otp);
+  const submittedHmac = hmacScopedOtp('pwd-reset', normalizedEmail, input.otp);
   if (!timingSafeHexEqual(otpDoc.otpHmac, submittedHmac)) {
     await PasswordResetOtpModel.updateOne(
       { _id: otpDoc._id, attempts: { $lt: 5 } },

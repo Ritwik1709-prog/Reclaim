@@ -37,7 +37,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
           type={resolvedType}
           aria-invalid={Boolean(error)}
           aria-describedby={error ? errorId : hint ? hintId : undefined}
-          className={`w-full rounded-lg border bg-white px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-subtle focus-ring ${
+          className={`w-full rounded-lg border bg-white px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-subtle focus-ring disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-ink-subtle disabled:opacity-70 ${
             isPassword ? 'pr-10' : ''
           } ${error ? 'border-rose-500' : 'border-border hover:border-brand-600/60'} ${className}`}
           {...rest}

@@ -177,7 +177,7 @@ export async function listUsersForAdmin(page = 1, limit = 25) {
   const skip = (page - 1) * limit;
   const [users, total] = await Promise.all([
     UserModel.find({})
-      .select('fullName email role affiliation status suspensionReason lastLoginAt createdAt')
+      .select('fullName email guardId role affiliation status suspensionReason lastLoginAt createdAt')
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)
@@ -190,6 +190,7 @@ export async function listUsersForAdmin(page = 1, limit = 25) {
       id: u._id.toString(),
       fullName: u.fullName,
       email: u.email,
+      guardId: u.guardId,
       role: u.role,
       affiliation: u.affiliation,
       status: u.status,

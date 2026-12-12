@@ -16,8 +16,8 @@ export interface AdminOverview {
 export interface AdminDisputeItem {
   id: string;
   foundReport: { _id: string; title: string; status: string };
-  claimant: { _id: string; fullName: string; email: string };
-  finder: { _id: string; fullName: string; email: string };
+  claimant: { _id: string; fullName: string; email?: string; guardId?: string };
+  finder: { _id: string; fullName: string; email?: string; guardId?: string };
   status: string;
   automatedCheck: {
     totalPrompts: number;

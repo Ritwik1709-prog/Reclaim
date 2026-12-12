@@ -7,8 +7,10 @@ import {
   registerUser,
   requestPasswordResetOtp,
   revokeUserSessions,
+  sendRegistrationOtp,
   updateUserProfile,
-  verifyPasswordResetOtp
+  verifyPasswordResetOtp,
+  verifyRegistrationOtp
 } from '../services/authService.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 
@@ -36,6 +38,30 @@ export const register = asyncHandler(async (req, res) => {
   res.status(201).json({
     success: true,
     data: { user: result.user },
+    requestId: req.requestId
+  });
+});
+
+export const sendRegisterOtp = asyncHandler(async (req, res) => {
+  const result = await sendRegistrationOtp(req.body, {
+    ipAddress: req.ip,
+    requestId: req.requestId
+  });
+  res.status(200).json({
+    success: true,
+    data: result,
+    requestId: req.requestId
+  });
+});
+
+export const verifyRegisterOtp = asyncHandler(async (req, res) => {
+  const result = await verifyRegistrationOtp(req.body, {
+    ipAddress: req.ip,
+    requestId: req.requestId
+  });
+  res.status(200).json({
+    success: true,
+    data: result,
     requestId: req.requestId
   });
 });

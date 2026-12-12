@@ -18,6 +18,34 @@ async function ensureSrvDnsIfNeeded(uri: string): Promise<void> {
   }
 }
 
+async function ensureSparseUserEmailIndex(): Promise<void> {
+  try {
+    const db = mongoose.connection.db;
+    if (!db) return;
+    const collections = await db.listCollections({ name: 'users' }).toArray();
+    if (collections.length === 0) return;
+
+    const collection = db.collection('users');
+    const indexes = await collection.indexes();
+    const legacyEmailIdx = indexes.find(
+      (idx) =>
+        idx.name === 'email_1' &&
+        idx.unique === true &&
+        !idx.sparse &&
+        !idx.partialFilterExpression
+    );
+    if (legacyEmailIdx) {
+      await collection.dropIndex('email_1');
+      await collection.createIndex({ email: 1 }, { unique: true, sparse: true });
+      logger.info('Migrated users.email_1 index to sparse unique index');
+    }
+  } catch (err) {
+    logger.warn('Could not inspect or migrate users.email_1 index', {
+      error: err instanceof Error ? err.message : String(err)
+    });
+  }
+}
+
 export async function connectDatabase(uri: string): Promise<typeof mongoose> {
   mongoose.set('strictQuery', true);
   await ensureSrvDnsIfNeeded(uri);
@@ -25,6 +53,7 @@ export async function connectDatabase(uri: string): Promise<typeof mongoose> {
     maxPoolSize: 20,
     serverSelectionTimeoutMS: 5000
   });
+  await ensureSparseUserEmailIndex();
   isTransactionSupported = await detectReplicaSet();
   logger.info('Connected to MongoDB', {
     dbName: conn.connection.name,
